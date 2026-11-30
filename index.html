@@ -526,18 +526,22 @@
               <button id="musicStart" type="button" class="btn primary device-action" disabled>Start</button>
               <button id="musicStop" type="button" class="btn device-action" disabled>Stop</button>
             </div>
-            <p class="hint music-setup">Start opens the share picker: choose a tab that's playing music, or the entire screen with <strong>Share system audio</strong> ticked.</p>
+            <p class="hint music-setup">Start opens the share picker: choose a tab that's playing music, or the entire screen with <strong>Share system audio</strong> ticked. Stop puts your own lighting back.</p>
             <div class="fields">
               <label class="music-control music-style-picker">Style
                 <select id="musicMode" class="device-action" disabled>
-                  <option value="breathe">Breathe (bass, mids, treble)</option>
-                  <option value="zones">Zones (bass, mids, treble)</option>
-                  <option value="pulse">Pulse on the beat</option>
-                  <option value="follow">Follow the frequencies</option>
-                  <option value="picked">One colour</option>
+                  <option value="spectrum">Spectrum</option>
+                  <option value="ripples">Ripples on the beat</option>
+                  <option value="glow">Glow</option>
                 </select>
               </label>
               <p id="musicStyleNote" class="hint music-style-note"></p>
+              <label class="music-control">Colours
+                <select id="musicColours">
+                  <option value="rainbow">Rainbow</option>
+                  <option value="one">One colour</option>
+                </select>
+              </label>
               <label class="music-control color-field">Colour <input id="musicColor" type="color" value="#ff2d95" class="device-action" disabled /></label>
               <label class="music-control music-range slider"><span class="slider-head">Brightness <output id="musicCapOut">255</output></span>
                 <input id="musicCap" type="range" min="0" max="255" value="255" class="device-action" disabled />
@@ -550,11 +554,11 @@
             <details class="music-tune disclosure">
               <summary>Fine-tune the response</summary>
               <div class="fields">
-                <label class="music-control music-range slider"><span class="slider-head">Hold after a beat <output id="musicDecayOut">60%</output></span>
-                  <input id="musicDecay" type="range" min="0" max="100" value="60" class="device-action" disabled />
-                  <span class="music-control-note hint">Higher keeps the light up longer between beats.</span>
+                <label class="music-control music-range slider"><span class="slider-head">Fade out <output id="musicDecayOut">50%</output></span>
+                  <input id="musicDecay" type="range" min="0" max="100" value="50" class="device-action" disabled />
+                  <span class="music-control-note hint">Higher lets the lights fade out more slowly after a sound.</span>
                 </label>
-                <label class="music-control music-range slider"><span class="slider-head">Ignore quiet audio <output id="musicThresholdOut">Normal (6%)</output></span>
+                <label class="music-control music-range slider"><span class="slider-head">Ignore quiet audio <output id="musicThresholdOut">Normal</output></span>
                   <input id="musicThreshold" type="range" min="0" max="40" value="6" class="device-action" disabled />
                   <span class="music-control-note hint">Higher filters out background noise.</span>
                 </label>

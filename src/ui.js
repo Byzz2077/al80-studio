@@ -19,6 +19,7 @@ import { render as renderWeatherCard } from './weather/card.js';
 import * as slots from './slots.js';
 import * as effects from './effects.js';
 import * as music from './music.js';
+import * as viz from './musicviz.js';
 
 // ---- tiny DOM helpers -------------------------------------------------------
 const PALETTE_MODES = new Set(['cycle', 'breathe', 'strobe']);
@@ -417,6 +418,53 @@ const slideshowVisible = () =>
 const lightingFxCtl = { stop() {} };
 const lightingVisible = () =>
   document.querySelector('#app')?.dataset.section === 'lighting';
+
+// ---- put the keyboard's own lighting back after a Studio animation ----------------------------
+// Animations stream save-less colours, so the saved effect is still in the keyboard's EEPROM, but
+// its live state is left on whatever frame came last. Before an animation starts, Studio reads the
+// effect, speed, colour and brightness the keyboard is running; when it stops, Studio sends them back
+// (also save-less). Per-key music never needs this: the firmware drops its live override on its own.
+// A manual change in the Lighting controls forgets the snapshot, so Stop never undoes it.
+let heldLighting = null;
+let lightingOps = Promise.resolve();
+const queueLighting = (fn) => (lightingOps = lightingOps.catch(() => {}).then(fn).catch(() => {}));
+
+async function readLighting(fw) {
+  if (fw === 'custom') {
+    // VialRGB get_mode: [08 41 effLo effHi speed hue sat val]
+    const d = await viaTransact([0x08, 0x41], (x) => x[0] === 0x08 && x[1] === 0x41, 400);
+    return { fw, effect: d[2] | (d[3] << 8), speed: d[4], hue: d[5], sat: d[6], val: d[7] };
+  }
+  const get = (id) => viaTransact(proto.buildLightGet(id), (x) => x[0] === 0x08 && x[1] === 0x03 && x[2] === id, 400);
+  const b = await get(proto.LIGHT.BRIGHTNESS);
+  const e = await get(proto.LIGHT.EFFECT);
+  const sp = await get(proto.LIGHT.SPEED);
+  const c = await get(proto.LIGHT.COLOR);
+  return { fw, val: b[3], effect: e[3], speed: sp[3], hue: c[3], sat: c[4] };
+}
+/** Remember the current lighting, unless an earlier animation already did. */
+function holdLighting(fw) {
+  return queueLighting(async () => {
+    if (heldLighting || !connected) return;
+    heldLighting = await readLighting(fw).catch(() => null);
+  });
+}
+/** Put the remembered lighting back, after `after` (the last frame in flight) has gone out. */
+function releaseLighting(after) {
+  return queueLighting(async () => {
+    await Promise.resolve(after).catch(() => {});
+    const h = heldLighting;
+    heldLighting = null;
+    if (!h || !connected) return;
+    const packets = h.fw === 'custom'
+      ? [proto.buildVialRGBMode(h.effect, { speed: h.speed, hue: h.hue, sat: h.sat, val: h.val })]
+      : [proto.buildLightSet(proto.LIGHT.EFFECT, [h.effect]), proto.buildLightSet(proto.LIGHT.SPEED, [h.speed]),
+        proto.buildLightSet(proto.LIGHT.COLOR, [h.hue, h.sat]), proto.buildLightSet(proto.LIGHT.BRIGHTNESS, [h.val])];
+    await hid.send(packets, { gap: 0 });
+  });
+}
+/** The user chose new lighting by hand: don't restore the old one over it. */
+function forgetHeldLighting() { heldLighting = null; }
 
 // The keymap key tester polls the switch-matrix state on an interval. Like the
 // lighting effect, it must stop when the Keymap section is hidden or the device
@@ -2745,11 +2793,10 @@ function setupLightingSideLed(controls) {
 
 function setupLightingSoftFx() {
   // ---- software effects (host-driven color animation) -----------------------
-  // These stream SAVE-LESS color reports (proto.buildLightColorLive) so they never touch the EEPROM;
-  // only the one-time effect=Solid Color at the start of a run is persisted. Exactly one effect runs
+  // These stream SAVE-LESS colour reports, so they never touch the EEPROM, and Stop puts back the
+  // effect the keyboard was running (holdLighting/releaseLighting). Exactly one effect runs
   // at a time — Start stops any other. A setTimeout chain (not rAF) drives the per-step delay; a
   // generation token + running flag cancel it cleanly on Stop, tab-switch, or disconnect.
-  const SOLID_COLOR_EFFECT = 2; // VialRGB VIALRGB_EFFECT_SOLID_COLOR (the FX stream sets this + a live color)
   const fxStatus = $('#fxStatus');
   const strobeColorA = $('#strobeColorA');
   const strobeColorB = $('#strobeColorB');
@@ -2765,11 +2812,14 @@ function setupLightingSoftFx() {
   let fxToken = 0;      // bumped on every start/stop; a running loop bails when its token is stale
   let fxTimer = null;   // pending setTimeout handle
   let fxRunning = false;
+  let fxInFlight = Promise.resolve();
 
   function stopFx() {
+    const wasRunning = fxRunning;
     fxRunning = false;
     fxToken++;                                    // invalidate any in-flight loop iteration
     if (fxTimer) { clearTimeout(fxTimer); fxTimer = null; }
+    if (wasRunning) releaseLighting(fxInFlight);  // back to the keyboard's own effect
   }
   lightingFxCtl.stop = stopFx;
 
@@ -2777,7 +2827,8 @@ function setupLightingSoftFx() {
   // flood the device log — only errors are logged/surfaced. Returns false on failure.
   async function sendFrame(report) {
     try {
-      await hid.send([report], { gap: 0 });
+      fxInFlight = hid.send([report], { gap: 0 });
+      await fxInFlight;
       return true;
     } catch (err) {
       const msg = (err && err.message) || String(err);
@@ -2785,13 +2836,6 @@ function setupLightingSoftFx() {
       setStatus(fxStatus, 'Send failed: ' + msg, 'err');
       return false;
     }
-  }
-
-  // Leave the board resting on a solid color (the given picker) — used on Stop.
-  async function restTo(colorInput) {
-    if (!connected) return;
-    const { hue, sat } = rgbToHueSat(colorInput.value);
-    await sendFrame(proto.buildVialRGBColorLive(hue, sat));
   }
 
   // frameFn(i) -> {hue, sat} for step i; delayFn() -> ms until the next step.
@@ -2802,10 +2846,10 @@ function setupLightingSoftFx() {
     const token = ++fxToken;
     fxRunning = true;
     setStatus(sEl, `${name} — starting…`);
-    // The ONLY EEPROM write: pin the base effect to Solid Color so live color reports show through.
-    const ok = await guardedSend('FX effect → Solid Color', sEl, proto.buildVialRGB(SOLID_COLOR_EFFECT, { val: 255 }));
-    if (!ok) { stopFx(); return; }
-    if (token !== fxToken || !fxRunning) return;  // Stop pressed during the await
+    // Nothing is saved: each frame sets Solid Color live, and the effect the keyboard was running is
+    // read first so Stop can put it back.
+    await holdLighting('custom');
+    if (token !== fxToken || !fxRunning) return;  // Stop pressed during the read
     setStatus(sEl, `${name} running — press Stop to end.`, 'ok');
     let i = 0;
     const tick = async () => {
@@ -2837,8 +2881,7 @@ function setupLightingSoftFx() {
       () => +strobeSpeed.value));
   $('#strobeStop').addEventListener('click', async () => {
     stopFx();
-    setStatus(fxStatus, 'Stopped.');
-    await restTo(strobeColorA);                   // rest on the last A
+    setStatus(fxStatus, 'Stopped. Back to your lighting.');
   });
 
   // Cycle: rainbow hue sweep 0→255 at full saturation.
@@ -2850,7 +2893,7 @@ function setupLightingSoftFx() {
       () => +cycleSpeed.value));
   $('#cycleStop').addEventListener('click', () => {
     stopFx();
-    setStatus(fxStatus, 'Stopped.');              // leave on the last hue — no effect change
+    setStatus(fxStatus, 'Stopped. Back to your lighting.');
   });
 
   // Breathe: triangle interpolate hue/sat A→B→A over N steps.
@@ -2870,8 +2913,7 @@ function setupLightingSoftFx() {
       () => +breatheSpeed.value));
   $('#breatheStop').addEventListener('click', async () => {
     stopFx();
-    setStatus(fxStatus, 'Stopped.');
-    await restTo(breatheColorA);                  // rest on the last A
+    setStatus(fxStatus, 'Stopped. Back to your lighting.');
   });
 
   return { startFx, stopFx, lerp, lerpHue };
@@ -2882,13 +2924,14 @@ function setupLightingMusic(controls, fx) {
   const { brightness, effect, speed, color } = controls;
 
   // ---- music-reactive lighting (opt-in) -------------------------------------
-  // Captures shared audio in the browser (getDisplayMedia, behind the Start gesture), maps each frame
-  // to global HSV or, on custom firmware, three physical RGB zones. Every stream is save-less.
-  // Twin of startFx: an audio color source and an rAF clock. Registered into lightingFxCtl.stop so every teardown point
-  // (Stop, tab-away ui.js:445/467, disconnect ui.js:161) also tears the audio stream down.
+  // Captures shared audio in the browser (getDisplayMedia, behind the Start gesture) and draws it on
+  // the keys with src/musicviz.js. On the custom firmware every frame is a per-key live override
+  // (0x49), which the keyboard drops on Stop, so its own effect comes straight back. Stock firmware
+  // only gets Glow as one save-less colour, and Stop puts its saved lighting back.
   const musicStatus = $('#musicStatus');
   const musicMode = $('#musicMode');
   const musicStyleNote = $('#musicStyleNote');
+  const musicColours = $('#musicColours');
   const musicColor = $('#musicColor');
   const musicCap = $('#musicCap');
   const musicCapOut = $('#musicCapOut');
@@ -2900,48 +2943,39 @@ function setupLightingMusic(controls, fx) {
   const musicThresholdOut = $('#musicThresholdOut');
   const musicThresholdLabel = (value) => {
     const pct = Math.max(0, Math.min(40, Math.round(+value || 0)));
-    if (pct === 0) return 'Off (0%)';
-    if (pct <= 3) return `Very sensitive (${pct}%)`;
-    if (pct <= 8) return `Normal (${pct}%)`;
-    if (pct <= 18) return `Less sensitive (${pct}%)`;
-    return `Only loud (${pct}%)`;
+    if (pct === 0) return 'Off';
+    if (pct <= 3) return 'Very sensitive';
+    if (pct <= 8) return 'Normal';
+    if (pct <= 18) return 'Less sensitive';
+    return 'Only loud';
   };
   const renderMusicThreshold = () => {
     if (musicThreshold && musicThresholdOut) musicThresholdOut.textContent = musicThresholdLabel(musicThreshold.value);
   };
-  // Shows the INPUT level, not the brightness we produced. Those two look identical when something
-  // is wrong ("the lights are dim" vs "the audio is quiet"), and telling them apart is the whole
-  // point of the meter. Read in dB like any audio meter: shared-tab music sits near -20 dBFS, so a
-  // linear 0..1 RMS bar would sit at ~10% and read as broken. The brightness we sent trails it.
-  const renderMusicLevel = (input = null, sent = 0) => {
+  // Shows the INPUT level in dB, so "the lights are dim" and "the audio is quiet" can be told apart.
+  const renderMusicLevel = (input = null) => {
     const db = input ? 20 * Math.log10(input) : -Infinity;
     const live = input != null && Number.isFinite(db);
     if (musicLevel) musicLevel.value = live ? Math.max(0, Math.min(100, (db + 60) / 60 * 100)) : 0;
-    if (musicLevelOut) {
-      musicLevelOut.textContent = input == null ? '--'
-        : live ? `${Math.round(db)} dB → ${Math.round(sent)}` : `silent → ${Math.round(sent)}`;
-    }
+    if (musicLevelOut) musicLevelOut.textContent = input == null ? '--' : live ? `${Math.round(db)} dB` : 'silent';
   };
-  const MUSIC_STYLE_NOTES = {
-    breathe: 'Bass hits go red, mids green, and treble blue. Accent color is not used.',
-    zones: 'Left tracks bass in red, center mids in green, and right treble in blue. Requires custom firmware.',
-    pulse: 'Bass, mids, and treble set the color, then Accent color flashes on beat hits.',
-    follow: 'The loudest frequency sets the hue across the color wheel. Accent color is not used.',
-    picked: 'Uses Accent color all the time; only brightness reacts.',
+  const STYLE_NOTES = {
+    spectrum: 'Bars across the keys: bass on the left, treble on the right, rising from the bottom row as it gets louder.',
+    ripples: 'Each beat sends a ring out from the middle of the board.',
+    glow: 'The whole board brightens and dims with the music, slowly enough not to flicker.',
   };
+  const currentStyle = () => (viz.STYLES.includes(musicMode.value) ? musicMode.value : viz.STYLE.SPECTRUM);
   const renderMusicStyle = () => {
-    if (musicStyleNote) musicStyleNote.textContent = MUSIC_STYLE_NOTES[musicMode.value] || '';
-    const usesAccent = musicMode.value === music.MUSIC_MODE.PULSE || musicMode.value === music.MUSIC_MODE.PICKED;
-    musicColor?.closest('.music-control')?.toggleAttribute('hidden', !usesAccent);
+    if (musicStyleNote) musicStyleNote.textContent = STYLE_NOTES[currentStyle()] || '';
+    musicColor?.closest('.music-control')?.toggleAttribute('hidden', musicColours?.value !== 'one');
   };
-  persist(musicMode, 'musicMode');
-  // The tick reads musicMode.value every frame, so a style change applies live — no Stop/Start
-  // re-arm. Zones is the one style needing custom firmware; startMusic disables the option for the
-  // run once a stock board answers the probe, so it can't be selected into mid-stream.
-  const musicZonesOption = musicMode.querySelector(`option[value="${music.MUSIC_MODE.ZONES}"]`);
+  persist(musicMode, 'musicStyle');
+  if (!viz.STYLES.includes(musicMode.value)) musicMode.value = viz.STYLE.SPECTRUM;
+  if (musicColours) persist(musicColours, 'musicColours');
   musicMode.addEventListener('change', renderMusicStyle);
-  renderMusicStyle();
+  musicColours?.addEventListener('change', renderMusicStyle);
   if (musicColor) persist(musicColor, 'musicColor');
+  renderMusicStyle();
   persist(musicCap, 'musicCap255', (el) => { musicCapOut.textContent = el.value; });
   persist(musicDecay, 'musicDecay', (el) => { musicDecayOut.textContent = el.value + '%'; });
   if (musicThreshold) persist(musicThreshold, 'musicThreshold', renderMusicThreshold);
@@ -2950,28 +2984,23 @@ function setupLightingMusic(controls, fx) {
   musicThreshold?.addEventListener('input', renderMusicThreshold);
   renderMusicThreshold();
 
-  let audioToken = 0, rafId = null, mediaStream = null, audioCtx = null, zonesLive = false;
+  let audioToken = 0, rafId = null, mediaStream = null, audioCtx = null, liveOn = false, heldForStock = false;
   // Serializes this loop's sends. hid.send has no write queue, so two concurrent calls interleave
-  // their sendReport()s in arbitrary order — see clearLiveZones for why that ordering is load-bearing.
+  // their sendReport()s in arbitrary order — see clearLive for why that ordering matters.
   let musicInFlight = Promise.resolve();
 
-  // Zones drive the firmware's live-LED override (0x49), which the board holds until it idles out
-  // after AL80_LIVE_IDLE_MS. Clear it explicitly so the previous effect resumes now instead of half
-  // a second later with a stale zone frame frozen on the keys.
-  //
-  // This MUST be ordered after any frame already on the wire: the firmware re-arms on ANY 0x49
-  // (`case AP_LIVE_LEDS: … g_live_active = true`), so a stop that overtakes a stale zone frame gets
-  // undone by it and we wait out the full idle timeout anyway — the exact thing this is here to
-  // prevent. Chain rather than race. Failure is fine (the disconnect path gets here with the device
-  // already gone); the idle timeout is the backstop.
-  function clearLiveZones() {
-    if (!zonesLive) return;
-    zonesLive = false;
+  // The firmware re-arms its live override on ANY 0x49, so the stop must go out after the last frame
+  // already on the wire, or a late frame undoes it until the 500 ms idle timeout. Chain, don't race.
+  function clearLive() {
+    if (!liveOn) return;
+    liveOn = false;
     musicInFlight = musicInFlight
       .catch(() => {})
       .then(() => hid.send([proto.buildLiveStop()], { gap: 0 }))
       .catch(() => {});
   }
+
+  const perKeyOptions = [...musicMode.options].filter((o) => viz.PER_KEY.has(o.value));
 
   function stopMusic() {
     audioToken++;
@@ -2980,8 +3009,9 @@ function setupLightingMusic(controls, fx) {
     const context = audioCtx;
     mediaStream = null;
     audioCtx = null;
-    clearLiveZones();
-    if (musicZonesOption) musicZonesOption.disabled = false;
+    clearLive();
+    if (heldForStock) { heldForStock = false; releaseLighting(musicInFlight); }
+    perKeyOptions.forEach((o) => { o.disabled = false; });
     try { stream?.getTracks().forEach((t) => t.stop()); } catch { /* already gone */ }
     try { context?.close(); } catch { /* already closed */ }
     renderMusicLevel();
@@ -2990,35 +3020,21 @@ function setupLightingMusic(controls, fx) {
   const prevLightingStop = lightingFxCtl.stop;
   lightingFxCtl.stop = () => { prevLightingStop(); stopMusic(); };
 
-  // Firmware detect via the 0x46 side-bar probe. Cached per run; misdetect is safe (wrong command
-  // no-ops). Injected viaTransact keeps src/music.js DOM/HID-free and unit-testable.
   const detectFw = () =>
     music.detectFirmware((report, match, ms) => viaTransact(report, match, ms), 400);
 
-  // Re-entry guard, same shape as the slideshow sender's. Without it a second Start during setup
-  // deadlocks BOTH attempts: every "I was superseded" branch below cleans up via stopMusic(), which
-  // bumps the same audioToken the newer call is holding — so the stale call's cleanup cancels the
-  // newer one, and neither ever reaches the rAF loop. Nothing starts and the status sits on a stale
-  // line. The window is small (the share picker is modal, so it's really just the ~400ms firmware
-  // probe) but the button stays live throughout it.
+  // Re-entry guard: a second Start during setup would cancel both attempts (each stale cleanup bumps
+  // the token the newer call holds).
   let musicStarting = false;
-
   async function startMusic() {
     if (musicStarting) return;
     musicStarting = true;
-    try {
-      await startMusicSetup();
-    } finally {
-      musicStarting = false;
-    }
+    try { await startMusicSetup(); } finally { musicStarting = false; }
   }
 
   async function startMusicSetup() {
     stopFx(); stopMusic();                          // exclusive with every other effect
-    // stopMusic() just bumped audioToken; snapshot it so any Stop/disconnect/section-switch that
-    // fires DURING an await below (the picker can sit open for seconds) is detectable afterward.
-    // Without this, a cancel's stopMusic() runs, then the resolved await starts a loop anyway —
-    // leaving a live screen-capture / zombie loop. Re-checked after every await in the setup path.
+    // Any Stop/disconnect/section switch during an await below bumps audioToken; checked after each.
     const startToken = audioToken;
     if (!connected) { setStatus(musicStatus, 'Connect first.', 'err'); return; }
     if (!navigator.mediaDevices?.getDisplayMedia) {
@@ -3033,7 +3049,6 @@ function setupLightingMusic(controls, fx) {
       setStatus(musicStatus, 'Screen/audio share was cancelled.', 'err');
       return;
     }
-    // Cancelled while the picker was open — tear down the stream we just got, don't start.
     if (startToken !== audioToken) { stopMusic(); return; }
     if (!mediaStream.getAudioTracks().length) {
       stopMusic();
@@ -3065,77 +3080,67 @@ function setupLightingMusic(controls, fx) {
     }
     const srcNode = audioCtx.createMediaStreamSource(mediaStream);
     const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 512;
-    analyser.smoothingTimeConstant = 0.45;
-    srcNode.connect(analyser);                                    // NEVER analyser.connect(destination)
+    analyser.fftSize = 2048;                       // ~23 Hz per bin: enough to tell bass notes apart
+    analyser.smoothingTimeConstant = 0.3;          // musicviz does its own timed smoothing
+    analyser.minDecibels = viz.MIN_DB;
+    analyser.maxDecibels = viz.MAX_DB;
+    srcNode.connect(analyser);                     // NEVER analyser.connect(destination)
+    const bins = viz.bandBins(audioCtx.sampleRate, analyser.fftSize);
 
-    setStatus(musicStatus, 'Detecting firmware…');
+    setStatus(musicStatus, 'Checking the firmware…');
     const fw = await fwPromise;
     if (startToken !== audioToken) { stopMusic(); return; }
-    if (musicMode.value === music.MUSIC_MODE.ZONES && fw !== 'custom') {
-      stopMusic();
-      setStatus(musicStatus, 'Zones need the custom keyboard firmware.', 'err');
-      return;
+    if (fw !== 'custom') {
+      // Stock firmware can only show one colour at a time: Glow, on Solid Color, put back on Stop.
+      perKeyOptions.forEach((o) => { o.disabled = true; });
+      musicMode.value = viz.STYLE.GLOW;
+      renderMusicStyle();
+      await holdLighting('stock');
+      heldForStock = true;
+      if (startToken !== audioToken) { stopMusic(); return; }
+      if (!await guardedSend('Music → Solid Color', musicStatus, [proto.buildLightSet(proto.LIGHT.EFFECT, [1])])) { stopMusic(); return; }
+      if (startToken !== audioToken) { stopMusic(); return; }
     }
-    // Style switching is live, so a stock board must not be able to reach Zones mid-run at all.
-    // stopMusic() re-enables it.
-    if (musicZonesOption) musicZonesOption.disabled = fw !== 'custom';
-
-    // Custom live frames set Solid Color themselves. Stock needs one temporary, save-less effect pin.
-    const STOCK_SOLID_EFFECT = 1;
-    const pin = fw === 'stock' ? [proto.buildLightSet(proto.LIGHT.EFFECT, STOCK_SOLID_EFFECT)] : null;
-    if (pin && !await guardedSend('Music → Solid Color', musicStatus, pin)) { stopMusic(); return; }
-    if (startToken !== audioToken) { stopMusic(); return; }   // cancelled during the pin send
 
     const freq = new Uint8Array(analyser.frequencyBinCount);
     const wave = new Uint8Array(analyser.fftSize);
-    const state = music.newMapState();
+    const state = viz.newVizState();
     const token = ++audioToken;
-    let lastFrameAt = null, lastMode = null;
-    setStatus(musicStatus, `Music reacting (${fw}). Press Stop to end.`, 'ok');
+    const frameMs = fw === 'custom' ? 1000 / 30 : 1000 / 40;
+    let lastFrameAt = null;
+    setStatus(musicStatus, fw === 'custom' ? 'Playing along. Press Stop to go back to your lighting.' : 'Playing along (stock firmware: Glow only). Press Stop to go back to your lighting.', 'ok');
 
     const tick = async (now) => {
       if (token !== audioToken) return;
-      // Re-read the style every frame so the dropdown applies live. Zones costs five 0x49 reports
-      // per frame against one for the HSV styles, hence its slower clock — so the budget has to be
-      // picked per frame too, not captured once at Start.
-      const mode = musicMode.value;
-      const frameMs = mode === music.MUSIC_MODE.ZONES ? 1000 / 20 : 1000 / 45;
       if (lastFrameAt != null && now - lastFrameAt < frameMs) {
         rafId = requestAnimationFrame(tick);
         return;
       }
-      const frameScale = lastFrameAt == null ? 1 : Math.max(0.1, Math.min(3, (now - lastFrameAt) / (1000 / 60)));
+      const dt = lastFrameAt == null ? frameMs : now - lastFrameAt;
       lastFrameAt = now;
-      // A style change means the mapper we're about to call has not seen the last N frames. Tell it,
-      // or it diffs against a stale spectrum and reports the gap itself as a transient.
-      if (lastMode !== null && mode !== lastMode) music.resetTracking(state);
-      lastMode = mode;
       analyser.getByteFrequencyData(freq);
       analyser.getByteTimeDomainData(wave);
       const cap = Math.max(0, Math.min(255, +musicCap.value || 0)) / 255;
-      const threshold = musicThreshold ? +musicThreshold.value / 100 : music.DEFAULT_THRESHOLD;
-      const decay = 0.2 - Math.max(0, Math.min(100, +musicDecay.value || 0)) / 100 * 0.19;
-      const accent = musicColor ? rgbToHueSat(musicColor.value) : { hue: 40, sat: 255 };
-      const zones = mode === music.MUSIC_MODE.ZONES
-        ? music.mapAudioToZones(freq, wave, { cap, threshold, decay, frameScale, state })
-        : null;
-      const hsv = zones ? null : music.mapAudioToHSV(freq, wave, mode, { cap, threshold, decay, frameScale, state, accentHue: accent.hue, accentSat: accent.sat });
-      renderMusicLevel(music.frameLevel(wave), zones ? zones.level : hsv.val);
+      const threshold = musicThreshold ? +musicThreshold.value / 100 * 0.5 : 0.02;
+      const fall = Math.max(0, Math.min(100, +musicDecay.value || 0)) / 100;
+      const picked = musicColor ? rgbToHueSat(musicColor.value) : { hue: 0, sat: 255 };
+      const colour = { rainbow: musicColours?.value !== 'one', hue: picked.hue, sat: picked.sat };
+      const an = viz.analyse(freq, wave, state, { bins, now, dt, threshold, fall });
+      renderMusicLevel(viz.waveRms(wave));
+      let packets;
+      if (fw === 'custom') {
+        packets = proto.buildLiveFrame(viz.render(currentStyle(), an, state, { now, dt, cap, colour }));
+      } else {
+        packets = music.pickSaveLessCommand('stock', viz.glowHSV(an, state, { dt, cap, colour }));
+      }
       try {
-        if (!zones) clearLiveZones();   // switched away from Zones — drop the firmware override first
-        // 1 report on custom, 2 on stock, 5 for a zone frame — all save-less. Direct hid.send (not
-        // guardedSend) so animation frames don't flood the device log; only errors surface.
-        musicInFlight = musicInFlight.catch(() => {}).then(() =>
-          hid.send(zones ? music.buildZoneFrame(zones.values) : music.pickSaveLessCommand(fw, hsv), { gap: 0 }));
-        // Set BEFORE the await: this frame is committed to the wire, so a Stop landing mid-send
-        // must still know to clear the override. Setting it after lets the resolving send resurrect
-        // the flag that stopMusic just cleared.
-        if (zones) zonesLive = true;
+        musicInFlight = musicInFlight.catch(() => {}).then(() => hid.send(packets, { gap: 0 }));
+        // Set BEFORE the await: a Stop landing mid-send must still know to clear the override.
+        if (fw === 'custom') liveOn = true;
         await musicInFlight;
       } catch (err) {
         const msg = (err && err.message) || String(err);
-        devLog('Music FX frame', { error: msg });
+        devLog('Music frame', { error: msg });
         setStatus(musicStatus, 'Send failed: ' + msg, 'err');
         stopMusic();
         return;
@@ -3147,14 +3152,15 @@ function setupLightingMusic(controls, fx) {
   }
 
   $('#musicStart').addEventListener('click', startMusic);
-  $('#musicStop').addEventListener('click', () => { stopMusic(); setStatus(musicStatus, 'Stopped.'); });
+  $('#musicStop').addEventListener('click', () => { stopMusic(); setStatus(musicStatus, 'Stopped. Back to your lighting.'); });
 
-  // Manual lighting changes take control before their own send handlers run.
-  effect.addEventListener('change', () => lightingFxCtl.stop(), { capture: true });
-  color.addEventListener('input', () => lightingFxCtl.stop(), { capture: true });
-  brightness.addEventListener('input', () => lightingFxCtl.stop(), { capture: true });
-  speed.addEventListener('input', () => lightingFxCtl.stop(), { capture: true });
-
+  // Manual lighting changes take control before their own send handlers run, and must not be undone
+  // by the restore that a stopping animation would otherwise send.
+  const takeOver = () => { forgetHeldLighting(); lightingFxCtl.stop(); };
+  effect.addEventListener('change', takeOver, { capture: true });
+  color.addEventListener('input', takeOver, { capture: true });
+  brightness.addEventListener('input', takeOver, { capture: true });
+  speed.addEventListener('input', takeOver, { capture: true });
 }
 
 function setupLightingPalettes(controls, fx) {
@@ -3377,7 +3383,7 @@ function setupLightingPalettes(controls, fx) {
     startFx('Palette', paletteFrame, () => +paletteSpeed.value || 40, paletteStatus));
   $('#paletteStop').addEventListener('click', () => {
     stopFx();
-    setStatus(paletteStatus, 'Stopped.');
+    setStatus(paletteStatus, 'Stopped. Back to your lighting.');
   });
 
   refreshPresetDropdown();
