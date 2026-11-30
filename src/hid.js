@@ -249,13 +249,41 @@ export async function send(packets, { gap = 0 } = {}) {
  * echoed; they get a settle instead, with a generous pause after the announce + setup so the
  * module is ready before the first pixels (that's what kills the top-of-frame band).
  *
+ * If the screen is off, the first block goes unanswered: the send stops, waits `wakeDelay`, and
+ * tries the whole image once more, then throws. Blocks still unconfirmed at the end are counted in
+ * `missed` so the caller can say so instead of reporting a clean save.
+ *
  * @param {(Uint8Array|number[])[]} packets  from buildImageTransfer (row-major)
  * @param {(fraction:number)=>void} [onFraction]
- * @param {{ackTimeout?:number, announceSettle?:number, setupSettle?:number}} [opts]
+ * @param {{ackTimeout?:number, announceSettle?:number, setupSettle?:number, wakeDelay?:number}} [opts]
+ * @returns {Promise<{sent:number, ms:number, blocks:number, missed:number, asleep:boolean}>}
  */
-export async function sendAckGated(packets, onFraction, { ackTimeout = 140, announceSettle = 300, setupSettle = 120 } = {}) {
+export async function sendAckGated(packets, onFraction, opts = {}) {
   if (!device || !device.opened) throw new Error('Not connected. Call connect() before sendAckGated().');
+  const { wakeDelay = 2500 } = opts;
+  let res = await sendAckGatedOnce(packets, onFraction, opts);
+  if (res.asleep) {
+    // Not one block answered: the screen was off (keyboard asleep or dark) and the announce was
+    // lost. Sending anything wakes it; give it time to start, then send the whole image again.
+    await sleep(wakeDelay);
+    res = await sendAckGatedOnce(packets, onFraction, opts);
+  }
+  if (res.asleep) {
+    throw new Error("The screen didn't answer. Is it switched off (dark mode)? Press a key on the keyboard and try again.");
+  }
+  return res;
+}
+
+/**
+ * One pass of the ack-gated send. Returns {sent, ms, blocks, missed, asleep}: `missed` counts pixel
+ * blocks never confirmed after every retry (they may show as a band); `asleep` means the very first
+ * block went unanswered, so the pass stopped early instead of crawling through hundreds of timeouts.
+ */
+async function sendAckGatedOnce(packets, onFraction, { ackTimeout = 140, announceSettle = 300, setupSettle = 120 } = {}) {
   const start = (typeof performance !== 'undefined' ? performance : Date).now();
+  let blocks = 0;
+  let missed = 0;
+  let confirmed = 0;
   for (let i = 0; i < packets.length; i++) {
     const src = packets[i] instanceof Uint8Array ? packets[i] : Uint8Array.from(packets[i]);
     const body = new Uint8Array(SEND_LEN);
@@ -284,7 +312,17 @@ export async function sendAckGated(packets, onFraction, { ackTimeout = 140, anno
       }
       // NO floor delay between acked blocks — the module wants the natural ack-driven rhythm;
       // padding delays here throws off its timing and makes banding WORSE (learned the hard way).
-      if (!acked) await sleep(15); // only on exhausted retries, give it a breath before continuing
+      blocks++;
+      if (acked) {
+        confirmed++;
+      } else {
+        missed++;
+        if (confirmed === 0) {
+          const ms = (typeof performance !== 'undefined' ? performance : Date).now() - start;
+          return { sent: i + 1, ms, blocks, missed, asleep: true };
+        }
+        await sleep(15); // only on exhausted retries, give it a breath before continuing
+      }
     } else {
       try { await device.sendReport(0, body); } catch (err) {
         throw new Error(`Write failed after ${i} packet(s): ${err && err.message ? err.message : err}. Close any other app talking to the keyboard and reconnect.`, { cause: err });
@@ -295,7 +333,8 @@ export async function sendAckGated(packets, onFraction, { ackTimeout = 140, anno
     }
     if (onFraction) onFraction((i + 1) / packets.length);
   }
-  return { sent: packets.length, ms: (typeof performance !== 'undefined' ? performance : Date).now() - start };
+  const ms = (typeof performance !== 'undefined' ? performance : Date).now() - start;
+  return { sent: packets.length, ms, blocks, missed, asleep: false };
 }
 
 /**

@@ -222,9 +222,34 @@ function viaTransact(requestReport, match, timeoutMs = 600) {
 // GIF/animation send with the vendor's per-bank/per-frame pacing (hid.sendGif). Chunking would
 // break that timing, so this uses the dedicated GIF transport. The device needs those pauses to
 // commit each bank; without them, GIFs render as garbage bars. Slower on purpose (seconds).
+// Firmware with a sleep mode (the AL80 open firmware) powers the screen off when idle and reports
+// that in its 0x4C diagnostic: byte 60, bit 1. Any report wakes the keyboard, but the screen needs
+// a moment to start, and an upload sent before that is lost. Stock firmware doesn't answer 0x4C, so
+// the probe is skipped for the rest of the session after the first silence.
+const SCREEN_BOOT_MS = 2000;
+let diagProbe = { device: null, supported: true };
+async function wakeScreenIfDark() {
+  const dev = hid.getDevice && hid.getDevice();
+  if (diagProbe.device !== dev) diagProbe = { device: dev, supported: true };
+  if (!diagProbe.supported) return false;
+  let d;
+  try {
+    d = await viaTransact([0x4c], (x) => x[0] === 0x4c, 200);
+  } catch {
+    diagProbe.supported = false;
+    return false;
+  }
+  if (d.length > 60 && (d[60] & 0x02)) {
+    await sleep(SCREEN_BOOT_MS);
+    return true;
+  }
+  return false;
+}
+
 async function sendGifWithProgress(label, statusEl, packets, onFraction) {
   const start = performance.now();
   try {
+    if (await wakeScreenIfDark() && statusEl) setStatus(statusEl, 'Woke the screen — sending…');
     await hid.sendGif(packets, onFraction);
     devLog(label, { packets: packets.length, ok: true, ms: performance.now() - start });
     return true;
@@ -242,7 +267,16 @@ async function sendGifWithProgress(label, statusEl, packets, onFraction) {
 async function sendAckGatedWithProgress(label, statusEl, packets, onFraction) {
   const start = performance.now();
   try {
-    await hid.sendAckGated(packets, onFraction);
+    if (await wakeScreenIfDark() && statusEl) setStatus(statusEl, 'Woke the screen — sending…');
+    const res = await hid.sendAckGated(packets, onFraction);
+    if (res && res.missed > 0) {
+      devLog(label, { packets: packets.length, missed: res.missed, blocks: res.blocks, ms: performance.now() - start });
+      if (statusEl) {
+        setStatus(statusEl, `Sent, but ${res.missed} of ${res.blocks} image blocks weren't confirmed by the screen, ` +
+          'so parts of the picture may be wrong. Send it again.', 'err');
+      }
+      return false;
+    }
     devLog(label, { packets: packets.length, ok: true, ms: performance.now() - start });
     return true;
   } catch (err) {
