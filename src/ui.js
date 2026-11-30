@@ -3255,6 +3255,7 @@ class KeymapEditor {
     this.encCwEl = $('#encCw');
     this.encCcwEl = $('#encCcw');
     this.readBtn = $('#keymapRead');
+    this.writeBtn = $('#keymapWrite');
     this.testerToggle = $('#testerToggle');
     this.testerStatus = $('#testerStatus');
 
@@ -3310,6 +3311,7 @@ class KeymapEditor {
     });
 
     this.readBtn.addEventListener('click', () => this.readFromDevice());
+    this.writeBtn.addEventListener('click', () => this.writeToDevice());
 
     keymapTesterCtl.stop = () => this.stopTester();
     this.testerToggle.addEventListener('click', () => {
@@ -3322,10 +3324,31 @@ class KeymapEditor {
       if (!connected) return;
       setStatus(this.deviceStatus, 'Reading…');
       try {
-        const rep = await viaTransact(proto.buildFirmwareVersion(), (d) => d[0] === 0x02 && d[1] === 0x04, 500);
-        if (!rep) { $('#fwVersion').textContent = 'no reply'; setStatus(this.deviceStatus, 'No reply from the keyboard.', 'err'); return; }
-        const ver = ((rep[2] << 24) | (rep[3] << 16) | (rep[4] << 8) | rep[5]) >>> 0;
-        $('#fwVersion').textContent = `firmware v${ver}`;
+        // VIA's own firmware-version field is 0 on nearly every keyboard, so ask what else the
+        // firmware can tell: the open firmware's 0x4C diagnostic (build, battery), Vial, VIA protocol.
+        const diag = await viaTransact([0x4c], (x) => x[0] === 0x4c, 300).catch(() => null);
+        const build = diag && diag.length > 61 ? diag[61] : 0;
+        const protocol = await viaTransact(proto.buildViaProtocolVersion(), (x) => x[0] === 0x01, 400)
+          .then(proto.parseViaProtocolVersion, () => 0);
+        const vial = await viaTransact(proto.buildVialUnlockStatus(), (x) => !!proto.parseVialUnlockStatus(x), 300)
+          .then(proto.parseVialUnlockStatus, () => null);
+        const rep = await viaTransact(proto.buildFirmwareVersion(), (d) => d[0] === 0x02 && d[1] === 0x04, 500).catch(() => null);
+        const ver = rep ? ((rep[2] << 24) | (rep[3] << 16) | (rep[4] << 8) | rep[5]) >>> 0 : 0;
+        if (!build && !protocol && !vial && !rep) {
+          $('#fwVersion').textContent = 'no reply';
+          setStatus(this.deviceStatus, 'No reply from the keyboard.', 'err');
+          return;
+        }
+        const name = build ? `AL80 open firmware, build ${build}` : vial ? 'Vial firmware' : 'Stock (VIA) firmware';
+        const details = [];
+        if (protocol) details.push(`VIA protocol ${protocol}`);
+        if (vial) details.push('Vial');
+        if (ver) details.push(`version ${ver}`);
+        if (build) {
+          const charge = ['on battery', 'charging', 'full'][diag[59]] || '';
+          details.push(`battery ${diag[58]}%${charge ? ' (' + charge + ')' : ''}`);
+        }
+        $('#fwVersion').textContent = name + (details.length ? ' · ' + details.join(' · ') : '');
         setStatus(this.deviceStatus, '');
       } catch (err) {
         $('#fwVersion').textContent = 'no reply';
@@ -3361,7 +3384,9 @@ class KeymapEditor {
         this.renderLayerSelect();
         this.refreshCaps();
         this.renderEncoder();
-        setStatus(this.statusEl, 'Imported ' + file.name, 'ok');
+        setStatus(this.statusEl, connected
+          ? `Imported ${file.name}. It's only in the editor so far: click Write to keyboard to put it on the keyboard.`
+          : `Imported ${file.name}. Connect and click Write to keyboard to put it on the keyboard.`, 'ok');
       } catch (err) {
         setStatus(this.statusEl, 'Import failed: ' + ((err && err.message) || err), 'err');
       }
@@ -3583,31 +3608,79 @@ class KeymapEditor {
     setStatus(this.statusEl, `Wrote encoder ${t.cw ? 'CW' : 'CCW'} on layer ${this.currentLayer}.`, 'ok');
   }
 
+  // Make the keyboard match the editor: read what's on it, write only the keys that differ (each
+  // write is a flash write), one at a time with its reply, then read back to confirm.
+  async writeToDevice() {
+    if (!connected) { setStatus(this.statusEl, 'Connect first.', 'err'); return; }
+    if (!confirm('Write the keymap shown here to the keyboard? Keys that differ are replaced on all layers.')) return;
+    this.readBtn.disabled = true;
+    this.writeBtn.disabled = true;
+    try {
+      setStatus(this.statusEl, 'Reading the keyboard to see what differs…');
+      const { writes, unknown } = keymap.keymapWrites(this.state.layers, await this.readDeviceKeycodes(), this.COLS);
+      for (let i = 0; i < writes.length; i++) {
+        const w = writes[i];
+        setStatus(this.statusEl, `Writing ${i + 1} of ${writes.length}: layer ${w.layer} → ${w.token}`);
+        await viaTransact(proto.buildKeymapSet(w.layer, w.row, w.col, w.kc),
+          (d) => d[0] === 0x05 && d[1] === w.layer && d[2] === w.row && d[3] === w.col, 600);
+      }
+      const after = await this.readDeviceKeycodes();
+      const left = keymap.keymapWrites(this.state.layers, after, this.COLS).writes;
+      if (left.length) {
+        setStatus(this.statusEl, `Wrote ${writes.length} key(s), but ${left.length} still differ on the keyboard (first: layer ${left[0].layer} ${left[0].token}).`, 'err');
+      } else if (!writes.length) {
+        setStatus(this.statusEl, 'The keyboard already matches — nothing to write.', 'ok');
+      } else {
+        setStatus(this.statusEl, `Wrote ${writes.length} key(s) to the keyboard and read them back.` +
+          (unknown.length ? ` Skipped ${unknown.length} unknown key(s).` : ''), 'ok');
+      }
+      devLog('Keymap write', { writes: writes.length, unknown: unknown.length, left: left.length });
+    } catch (err) {
+      const msg = (err && err.message) || String(err);
+      setStatus(this.statusEl, 'Write failed: ' + msg, 'err');
+      devLog('Keymap write', { error: msg });
+    } finally {
+      this.readBtn.disabled = !connected;
+      this.writeBtn.disabled = !connected;
+    }
+  }
+
+  // The keyboard's keymap as 16-bit keycodes: current[layer][matrix index].
+  async readDeviceKeycodes() {
+    let layerCount = this.LAYER_COUNT;
+    try {
+      const lc = await viaTransact(proto.buildViaLayerCount(), (d) => d[0] === 0x11);
+      if (lc[1]) layerCount = Math.min(lc[1], this.LAYER_COUNT);
+    } catch { /* fall back to AL80 default */ }
+
+    const perLayer = this.ROWS * this.COLS * 2;
+    const total = layerCount * perLayer;
+    const buf = new Uint8Array(total);
+    for (let off = 0; off < total; off += 28) {
+      const size = Math.min(28, total - off);
+      const rep = await viaTransact(proto.buildKeymapGetBuffer(off, size), (d) => d[0] === 0x12);
+      for (let i = 0; i < size; i++) buf[off + i] = rep[4 + i] ?? 0;
+    }
+    const current = [];
+    for (let L = 0; L < layerCount; L++) {
+      current.push(Array.from({ length: this.LAYER_SIZE }, (_, k) => {
+        const o = L * perLayer + k * 2;
+        return (buf[o] << 8) | buf[o + 1];
+      }));
+    }
+    return current;
+  }
+
   async readFromDevice() {
     if (!connected) { setStatus(this.statusEl, 'Connect first.', 'err'); return; }
     this.readBtn.disabled = true;
     setStatus(this.statusEl, 'Reading keymap from keyboard…');
     try {
-      let layerCount = this.LAYER_COUNT;
-      try {
-        const lc = await viaTransact(proto.buildViaLayerCount(), (d) => d[0] === 0x11);
-        if (lc[1]) layerCount = Math.min(lc[1], this.LAYER_COUNT);
-      } catch { /* fall back to AL80 default */ }
-
-      const perLayer = this.ROWS * this.COLS * 2;
-      const total = layerCount * perLayer;
-      const buf = new Uint8Array(total);
-      for (let off = 0; off < total; off += 28) {
-        const size = Math.min(28, total - off);
-        const rep = await viaTransact(proto.buildKeymapGetBuffer(off, size), (d) => d[0] === 0x12);
-        for (let i = 0; i < size; i++) buf[off + i] = rep[4 + i] ?? 0;
-      }
+      const current = await this.readDeviceKeycodes();
+      const layerCount = current.length;
       for (let L = 0; L < layerCount; L++) {
         this.ensureLayer(L);
-        for (let k = 0; k < this.LAYER_SIZE; k++) {
-          const o = L * perLayer + k * 2;
-          this.state.layers[L][k] = keymap.numberToKeycode((buf[o] << 8) | buf[o + 1]);
-        }
+        for (let k = 0; k < this.LAYER_SIZE; k++) this.state.layers[L][k] = keymap.numberToKeycode(current[L][k]);
       }
       for (let L = 0; L < layerCount; L++) {
         this.ensureEncoder(L);
@@ -3653,6 +3726,7 @@ class KeymapEditor {
         this.testerRelock = true;
       }
       if (!this.testerStarting) return;
+      this.testerActiveLayer = -1;
       this.testerStatus.textContent = 'Polling switch matrix — press keys to see them light up.';
       this.testerTimer = setInterval(() => this.pollMatrix(), 80);
     } finally {
@@ -3710,10 +3784,28 @@ class KeymapEditor {
       this.testerPollInFlight = false;
     }
     const rows = proto.decodeSwitchMatrix(d, this.testerProtocol, this.AL.MATRIX_ROWS, this.COLS);
-    this.keyEls.forEach((el, idx) => {
+    const held = [];
+    this.keyEls.forEach((_el, idx) => {
       const row = Math.floor(idx / this.COLS), col = idx % this.COLS;
-      el.classList.toggle('pressed', Math.floor((rows[row] || 0) / 2 ** col) % 2 === 1);
+      if (Math.floor((rows[row] || 0) / 2 ** col) % 2 === 1) held.push(idx);
     });
+    // The keyboard doesn't report its layer, but the keymap says which held keys switch layers
+    // (Fn = MO(1), a Caps Lock set to LT(2,...)), so the view follows the layer the keyboard is on.
+    const active = keymap.activeLayerFor(this.state.layers, held, 0);
+    if (active !== this.testerActiveLayer) {
+      this.testerActiveLayer = active;
+      if (this.currentLayer !== active) {
+        this.currentLayer = active;
+        this.renderLayerSelect();
+        this.refreshCaps();
+        this.renderEncoder();
+      }
+    }
+    const showing = this.currentLayer === active;
+    this.keyEls.forEach((el, idx) => el.classList.toggle('pressed', showing && held.includes(idx)));
+    this.testerStatus.textContent = showing
+      ? `Keyboard is on layer ${active}. Press keys to see them light up.`
+      : `Keyboard is on layer ${active}; you're viewing layer ${this.currentLayer}. Presses show on layer ${active}.`;
   }
 }
 

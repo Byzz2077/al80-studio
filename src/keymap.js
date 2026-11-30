@@ -678,6 +678,65 @@ export function numberToKeycode(n) {
   return '0x' + n.toString(16).padStart(4, '0');
 }
 
+/**
+ * What to write so the keyboard matches the editor. `current[L][k]` holds the 16-bit keycodes read
+ * from the keyboard; only keys that differ are written (each write is a flash write on the board).
+ * Tokens that can't be encoded are reported in `unknown` and left alone.
+ * @param {string[][]} layers   editor layers (VIA tokens), matrix order
+ * @param {number[][]} current  keycodes on the keyboard, same shape
+ * @param {number} cols         matrix columns (row = idx / cols)
+ * @returns {{writes:{layer:number,idx:number,row:number,col:number,kc:number,token:string}[], unknown:{layer:number,idx:number,token:string}[]}}
+ */
+export function keymapWrites(layers, current, cols) {
+  const writes = [];
+  const unknown = [];
+  for (let L = 0; L < current.length && L < layers.length; L++) {
+    const layer = layers[L] || [];
+    for (let idx = 0; idx < current[L].length && idx < layer.length; idx++) {
+      const token = layer[idx];
+      const kc = keycodeToNumber(token);
+      if (kc == null) { unknown.push({ layer: L, idx, token }); continue; }
+      if (kc !== current[L][idx]) writes.push({ layer: L, idx, row: Math.floor(idx / cols), col: idx % cols, kc, token });
+    }
+  }
+  return { writes, unknown };
+}
+
+/** Layer a key switches on while held (MO, LT, LM, TT), or -1. */
+export function heldLayerOf(token) {
+  const m = /^(MO|LT|LM|TT)\((\d+)/.exec(String(token || ''));
+  return m ? Number(m[2]) : -1;
+}
+
+/**
+ * The layer the keyboard is on, worked out from the keys held down: start on `base`; a held layer
+ * key (looked up through transparent keys on the active layers, as QMK does) switches on its layer.
+ * Repeats so a layer key on a switched-on layer counts too. The highest active layer wins.
+ * @param {string[][]} layers  editor layers, matrix order
+ * @param {number[]} heldIdx   matrix indices of the keys held down
+ * @param {number} [base]
+ * @returns {number}
+ */
+export function activeLayerFor(layers, heldIdx, base = 0) {
+  const on = new Set([base]);
+  const tokenAt = (idx) => {
+    for (const L of [...on].sort((a, b) => b - a)) {
+      const t = layers[L] && layers[L][idx];
+      if (t && t !== 'KC_TRNS' && t !== '_______') return t;
+    }
+    return '';
+  };
+  for (let pass = 0; pass < layers.length; pass++) {
+    let changed = false;
+    for (const idx of heldIdx) {
+      const L = heldLayerOf(tokenAt(idx));
+      if (L >= 0 && L < layers.length && !on.has(L)) { on.add(L); changed = true; }
+    }
+    if (!changed) break;
+  }
+  return Math.max(...on);
+}
+
 export default {
   AL80,
   AL80_LAYOUT,
@@ -691,4 +750,7 @@ export default {
   buildAppLauncherMacro,
   keycodeToNumber,
   numberToKeycode,
+  keymapWrites,
+  heldLayerOf,
+  activeLayerFor,
 };
