@@ -32,6 +32,16 @@ One HID protocol over `0xFF60` (VID `0x28E9` / PID `0x30AF`): `0x40` announce, `
 - `src/keymap.js`: the matrix/layout, the factory layer, VIA keycode ⇄ number, JSON import/export. Unit-tested.
 - `src/ui.js` + `index.html` + `styles.css`: vanilla ES modules, no build step.
 
+## Run it on Windows
+
+Download the repository (Code → Download ZIP), unzip it, and double-click **`start.bat`**. It serves
+the folder on `http://localhost:8137` with PowerShell, which every Windows PC has, and opens it in
+Edge. Keep the window open while you use the app; close it to stop. No Python or Node needed, and
+nothing depends on a hosted copy staying online.
+
+Use Edge, Chrome or another Chromium browser: the app talks to the keyboard over WebHID, which
+Firefox and Safari don't support. Another port: `start.bat -Port 8138`.
+
 ## Develop
 
 Run these from the repository root:
