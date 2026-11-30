@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gifFrameCount } from '../src/gif.js';
+import { gifFrameCount, pickFrameIndices } from '../src/gif.js';
 
 let decoderClosed = false;
 
@@ -81,4 +81,29 @@ test('gifFrameCount throws when unsupported type', async () => {
   } finally {
     global.ImageDecoder = originalImageDecoder;
   }
+});
+
+test('pickFrameIndices: a short GIF keeps every frame in either mode', () => {
+  assert.deepEqual(pickFrameIndices(5, 160, 'first'), [0, 1, 2, 3, 4]);
+  assert.deepEqual(pickFrameIndices(5, 160, 'whole'), [0, 1, 2, 3, 4]);
+});
+
+test("pickFrameIndices: 'first' cuts the animation off at the cap", () => {
+  assert.deepEqual(pickFrameIndices(10, 4, 'first'), [0, 1, 2, 3]);
+});
+
+test("pickFrameIndices: 'whole' spreads the picks over the full GIF", () => {
+  assert.deepEqual(pickFrameIndices(10, 4, 'whole'), [0, 2, 5, 7]);
+  const picks = pickFrameIndices(320, 160, 'whole');
+  assert.equal(picks.length, 160);
+  assert.deepEqual(picks.slice(0, 4), [0, 2, 4, 6]); // every 2nd frame
+  assert.equal(picks[159], 318); // reaches the end of the loop
+  assert.ok(picks.every((v, i) => i === 0 || v > picks[i - 1])); // in order, no repeats
+});
+
+test('pickFrameIndices: odd ratios stay in range and in order', () => {
+  const picks = pickFrameIndices(1000, 42, 'whole');
+  assert.equal(picks.length, 42);
+  assert.ok(picks.every((v) => v >= 0 && v < 1000));
+  assert.ok(picks.every((v, i) => i === 0 || v > picks[i - 1]));
 });

@@ -875,6 +875,7 @@ function setupGifTab() {
   const fps = $('#gifFps');
   const fpsOut = $('#gifFpsOut');
   const fitEl = $('#gifFit');
+  const sampleEl = $('#gifSample');
   const previewCanvas = $('#gifPreview');
   const pctx = previewCanvas.getContext('2d');
   const destNote = $('#gifDestNote');
@@ -914,6 +915,22 @@ function setupGifTab() {
   gifPreviewCtl.start = () => startPreview(false);
   gifPreviewCtl.stop = stopPreview;
 
+  // Frame count line; for an evenly sampled GIF it also suggests the speed that keeps its pace.
+  function showFrameCount() {
+    if (!currentFrames) return;
+    const total = currentFrames.frameCount ?? currentFrames.length;
+    if (currentFrames.sampled) {
+      // Every kept frame stands for `stride` original ones, so the same speed would play it faster.
+      const slower = Math.max(1, Math.round(+fps.value / currentFrames.stride));
+      countEl.textContent = `${total} frames → keeping ${currentFrames.length}, spread over the whole animation. ` +
+        `It plays ${currentFrames.stride.toFixed(1)}× faster at the same speed; for the same pace use about ${slower} fps instead of ${fps.value}.`;
+    } else {
+      const max = dims().max;
+      const cap = total > max ? ` (keeping the first ${max})` : '';
+      countEl.textContent = `${total} frame${total === 1 ? '' : 's'}${cap}`;
+    }
+  }
+
   // Decode the current file at the current destination's resolution and (re)build the preview.
   async function decodeAndPreview() {
     if (!currentFile) return;
@@ -924,15 +941,13 @@ function setupGifTab() {
     currentFrames = null;
     previewImages = null;
     try {
-      const frames = await gif.gifToFrames(currentFile, { maxFrames: d.max, width: d.w, height: d.h, fit: fitEl.value });
+      const frames = await gif.gifToFrames(currentFile, { maxFrames: d.max, width: d.w, height: d.h, fit: fitEl.value, sample: sampleEl.value });
       if (token !== loadToken) return; // superseded by a newer decode
       currentFrames = frames;
       previewImages = frames.map((f) => new ImageData(image.frameToRGBA(f), d.w, d.h));
       previewCanvas.width = d.w; previewCanvas.height = d.h;
       previewCanvas.style.width = d.disp[0] + 'px'; previewCanvas.style.height = d.disp[1] + 'px';
-      const total = frames.frameCount ?? frames.length;
-      const cap = total > d.max ? ` (keeping the first ${d.max})` : '';
-      countEl.textContent = `${total} frame${total === 1 ? '' : 's'}${cap}`;
+      showFrameCount();
       startPreview(true);
     } catch (err) {
       if (token !== loadToken) return;
@@ -957,10 +972,13 @@ function setupGifTab() {
   // no file is loaded yet). fps re-syncs its <output> via onRestore so it isn't stale.
   persist(fps, 'gifFps', (el) => { fpsOut.textContent = el.value; });
   persist(fitEl, 'gifFit');
+  persist(sampleEl, 'gifSample');
+  sampleEl.addEventListener('change', () => { if (currentFile) decodeAndPreview(); });
 
   fps.addEventListener('input', () => {
     fpsOut.textContent = fps.value;
     if (previewImages && previewImages.length > 1) startPreview(false); // re-time, keep position
+    if (currentFrames && currentFrames.sampled) showFrameCount();
   });
 
   // Changing the fit re-frames the source, so re-decode at the current resolution.
@@ -1002,7 +1020,7 @@ function setupGifTab() {
     if (!frames) {
       setStatus(statusEl, 'Decoding GIF…');
       try {
-        frames = await gif.gifToFrames(currentFile, { maxFrames: d.max, width: d.w, height: d.h, fit: fitEl.value });
+        frames = await gif.gifToFrames(currentFile, { maxFrames: d.max, width: d.w, height: d.h, fit: fitEl.value, sample: sampleEl.value });
       } catch (err) {
         setStatus(statusEl, 'Decode failed: ' + ((err && err.message) || err), 'err');
         return;
@@ -1050,7 +1068,7 @@ function setupGifTab() {
         const thumbBlob = await thumbFromFrame(frames[0], d.w, d.h);
         await capturePush({
           area, name: currentFile.name || 'GIF', kind: 'gif',
-          sourceBlob: currentFile, settings: { fit: fitEl.value, fps: +fps.value, dest },
+          sourceBlob: currentFile, settings: { fit: fitEl.value, sample: sampleEl.value, fps: +fps.value, dest },
           thumbBlob, frameCount: kept, fps: +fps.value,
         });
       }
@@ -1949,7 +1967,7 @@ async function rePushSlot(slot, { onStatus = () => {}, onProgress = () => {} } =
       : area === 'startup' ? { w: proto.SA_W, h: proto.SA_H, max: proto.SA_MAX_FRAMES }
       : { w: proto.GP_W, h: proto.GP_H, max: proto.GP_MAX_FRAMES };
     onStatus('Decoding GIF…');
-    const frames = await gif.gifToFrames(src, { maxFrames: d.max, width: d.w, height: d.h, fit: s.fit || 'cover' });
+    const frames = await gif.gifToFrames(src, { maxFrames: d.max, width: d.w, height: d.h, fit: s.fit || 'cover', sample: s.sample || 'first' });
     const fps = s.fps || slot.fps || 30;
     const packets = area === 'main' ? proto.buildMainPageGif(frames, fps)
       : area === 'startup' ? proto.buildStartupAnimation(frames, fps)

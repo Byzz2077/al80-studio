@@ -83,18 +83,35 @@ export async function gifFrameCount(file) {
 }
 
 /**
+ * Which frames of a `total`-frame GIF to keep when the destination holds at most `max`.
+ * 'first' keeps frames 0..max-1 (the animation is cut off); 'whole' spreads the picks evenly over
+ * the GIF so the full loop survives, every (total/max)-th frame.
+ * @param {number} total
+ * @param {number} max
+ * @param {'first'|'whole'} [mode]
+ * @returns {number[]}
+ */
+export function pickFrameIndices(total, max, mode = 'first') {
+  const n = Math.min(total, Math.max(0, max));
+  if (mode !== 'whole' || total <= n) return Array.from({ length: n }, (_, i) => i);
+  return Array.from({ length: n }, (_, k) => Math.floor((k * total) / n));
+}
+
+/**
  * Decode an animated GIF into RGB565-BE frames for the LCD.
  *
  * Returns an array of Uint8Array(FRAME_BYTES). The array object also carries metadata:
  *   .frameCount  total frames in the GIF (before capping)
- *   .truncated   true if the GIF had more than `maxFrames`
- *   .note        human-readable note when truncated (else '')
+ *   .truncated   true if frames past `maxFrames` were dropped from the end ('first')
+ *   .sampled     true if frames were skipped evenly to fit ('whole')
+ *   .stride      original frames per kept frame (1 when nothing was dropped)
+ *   .note        human-readable note when frames were dropped (else '')
  *
  * @param {File|Blob} file
- * @param {{maxFrames?: number}} [opts]
- * @returns {Promise<Uint8Array[] & {frameCount:number, truncated:boolean, note:string}>}
+ * @param {{maxFrames?: number, sample?: 'first'|'whole'}} [opts]
+ * @returns {Promise<Uint8Array[] & {frameCount:number, truncated:boolean, sampled:boolean, stride:number, note:string}>}
  */
-export async function gifToFrames(file, { maxFrames = 64, width = WIDTH, height = HEIGHT, fit = 'cover', padColor = '#000000' } = {}) {
+export async function gifToFrames(file, { maxFrames = 64, width = WIDTH, height = HEIGHT, fit = 'cover', padColor = '#000000', sample = 'first' } = {}) {
   const decoder = await openDecoder(file);
   const canvas = makeCanvas(width, height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -104,11 +121,12 @@ export async function gifToFrames(file, { maxFrames = 64, width = WIDTH, height 
   try {
     const track = decoder.tracks.selectedTrack;
     const total = track?.frameCount ?? 0;
-    const n = Math.min(total, Math.max(0, maxFrames));
+    const indices = pickFrameIndices(total, maxFrames, sample);
+    const n = indices.length;
 
     /** @type {Uint8Array[]} */
     const frames = [];
-    for (let i = 0; i < n; i++) {
+    for (const i of indices) {
       const { image } = await decoder.decode({ frameIndex: i });
       try {
         drawVideoFrame(ctx, image, width, height, fit, padColor);
@@ -123,15 +141,21 @@ export async function gifToFrames(file, { maxFrames = 64, width = WIDTH, height 
       }
     }
 
-    const truncated = total > n;
-    const note = truncated ? `GIF has ${total} frames; kept the first ${n} (maxFrames=${maxFrames}).` : '';
+    const dropped = total > n;
+    const sampled = dropped && sample === 'whole';
+    const truncated = dropped && !sampled;
+    const stride = n ? total / n : 1;
+    const note = sampled ? `GIF has ${total} frames; kept ${n}, spread over the whole animation.`
+      : truncated ? `GIF has ${total} frames; kept the first ${n} (maxFrames=${maxFrames}).` : '';
     if (truncated && typeof console !== 'undefined') console.warn(`gif.js: ${note}`);
 
     // Attach metadata to the returned array without disturbing its array-ness.
-    const out = /** @type {Uint8Array[] & {frameCount:number, truncated:boolean, note:string}} */ (frames);
+    const out = /** @type {Uint8Array[] & {frameCount:number, truncated:boolean, sampled:boolean, stride:number, note:string}} */ (frames);
     Object.defineProperties(out, {
       frameCount: { value: total, enumerable: false },
       truncated: { value: truncated, enumerable: false },
+      sampled: { value: sampled, enumerable: false },
+      stride: { value: stride, enumerable: false },
       note: { value: note, enumerable: false },
     });
     return out;
