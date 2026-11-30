@@ -3295,12 +3295,9 @@ class KeymapEditor {
 
     keymapTesterCtl.stop = () => this.stopTester();
     this.testerToggle.addEventListener('click', () => {
-      if (this.testerTimer) { this.stopTester(); return; }
+      if (this.testerTimer || this.testerStarting) { this.stopTester(); return; }
       if (!connected) { setStatus(this.statusEl, 'Connect first.', 'err'); return; }
-      this.testerToggle.textContent = 'Stop key tester';
-      this.testerToggle.setAttribute('aria-pressed', 'true');
-      this.testerStatus.textContent = 'Polling switch matrix — press keys to see them light up.';
-      this.testerTimer = setInterval(() => this.pollMatrix(), 80);
+      this.startTester();
     });
 
     $('#fwRead').addEventListener('click', async () => {
@@ -3616,12 +3613,69 @@ class KeymapEditor {
     }
   }
 
+  // The switch-matrix reply layout depends on the VIA protocol version (12+ adds a row-offset byte),
+  // and Vial firmware only reports key presses once unlocked. Both are settled before polling.
+  async startTester() {
+    this.testerStarting = true;
+    this.testerToggle.textContent = 'Stop key tester';
+    this.testerToggle.setAttribute('aria-pressed', 'true');
+    try {
+      const ver = await viaTransact(proto.buildViaProtocolVersion(), (x) => x[0] === 0x01, 400).catch(() => null);
+      this.testerProtocol = proto.parseViaProtocolVersion(ver);
+      const status = await viaTransact(proto.buildVialUnlockStatus(), (x) => !!proto.parseVialUnlockStatus(x), 300)
+        .then(proto.parseVialUnlockStatus, () => null);
+      if (status && !status.unlocked) {
+        const unlocked = await this.vialUnlock(status.keys);
+        if (!this.testerStarting) return; // stopped while unlocking
+        if (!unlocked) {
+          this.stopTester();
+          this.testerStatus.textContent = 'Not unlocked. This firmware only shares key presses after the unlock; try again and hold the keys until it finishes.';
+          return;
+        }
+        this.testerRelock = true;
+      }
+      if (!this.testerStarting) return;
+      this.testerStatus.textContent = 'Polling switch matrix — press keys to see them light up.';
+      this.testerTimer = setInterval(() => this.pollMatrix(), 80);
+    } finally {
+      this.testerStarting = false;
+    }
+  }
+
+  // Vial unlock: start it, then poll while the user holds the unlock keys (shown highlighted).
+  async vialUnlock(keys) {
+    const keyEls = keys.map((k) => this.keyEls.get(k.row * this.COLS + k.col)).filter(Boolean);
+    keyEls.forEach((el) => el.classList.add('pressed'));
+    this.testerStatus.textContent = 'This firmware asks for an unlock first: hold the highlighted keys (Esc + Left Ctrl) for about 5 seconds.';
+    try {
+      await viaTransact(proto.buildVialUnlockStart(), (x) => x[0] === 0xfe && x[1] === 0x06, 300).catch(() => {});
+      const deadline = Date.now() + 30000;
+      while (this.testerStarting && Date.now() < deadline) {
+        await sleep(100);
+        const poll = await viaTransact(proto.buildVialUnlockPoll(), (x) => !!proto.parseVialUnlockPoll(x), 300)
+          .then(proto.parseVialUnlockPoll, () => null);
+        if (!poll) continue;
+        if (poll.unlocked) return true;
+        this.testerStatus.textContent = `Keep holding the highlighted keys… ${Math.ceil(poll.counter / 10)} s`;
+      }
+      return false;
+    } finally {
+      keyEls.forEach((el) => el.classList.remove('pressed'));
+    }
+  }
+
   stopTester() {
+    this.testerStarting = false;
     if (this.testerTimer) { clearInterval(this.testerTimer); this.testerTimer = null; }
     this.keyEls.forEach((el) => el.classList.remove('pressed'));
     this.testerToggle.textContent = 'Start key tester';
     this.testerToggle.setAttribute('aria-pressed', 'false');
     this.testerStatus.textContent = '';
+    if (this.testerRelock) {
+      // Lock again: an unlocked Vial board lets any app read every key press.
+      this.testerRelock = false;
+      viaTransact(proto.buildVialLock(), (x) => x[0] === 0xfe && x[1] === 0x08, 300).catch(() => {});
+    }
   }
 
   async pollMatrix() {
@@ -3629,20 +3683,18 @@ class KeymapEditor {
     this.testerPollInFlight = true;
     let d;
     try {
-      d = await viaTransact(proto.buildSwitchMatrixState(), (x) => x[0] === 0x02 && x[1] === 0x03, 250);
+      d = await viaTransact(proto.buildSwitchMatrixState(this.testerProtocol),
+        (x) => x[0] === 0x02 && x[1] === 0x03, 250);
     } catch (err) {
       this.testerStatus.textContent = 'Tester: ' + ((err && err.message) || err);
       return;
     } finally {
       this.testerPollInFlight = false;
     }
-    const bytesPerRow = Math.ceil(this.COLS / 8);
+    const rows = proto.decodeSwitchMatrix(d, this.testerProtocol, this.AL.MATRIX_ROWS, this.COLS);
     this.keyEls.forEach((el, idx) => {
       const row = Math.floor(idx / this.COLS), col = idx % this.COLS;
-      const base = 2 + row * bytesPerRow;
-      let bits = 0;
-      for (let b = 0; b < bytesPerRow; b++) bits = (bits << 8) | (d[base + b] || 0);
-      el.classList.toggle('pressed', !!((bits >> col) & 1));
+      el.classList.toggle('pressed', Math.floor((rows[row] || 0) / 2 ** col) % 2 === 1);
     });
   }
 }

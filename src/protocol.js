@@ -603,7 +603,63 @@ export const buildKeymapSetBuffer = (offset, data) => {
 export const buildEncoderGet = (layer, idx, clockwise) => viaReport([VIA_CMD.DYN_GET_ENCODER, layer & 0xff, idx & 0xff, clockwise ? 1 : 0]);
 export const buildEncoderSet = (layer, idx, clockwise, kc) => viaReport([VIA_CMD.DYN_SET_ENCODER, layer & 0xff, idx & 0xff, clockwise ? 1 : 0, hi16(kc), lo16(kc)]);
 /** get_keyboard_value / SWITCH_MATRIX_STATE (0x02 0x03) → reply is a bit-packed matrix snapshot: a live key tester. */
-export const buildSwitchMatrixState = () => viaReport([VIA_CMD.GET_KEYBOARD_VALUE, VIA_VALUE.SWITCH_MATRIX_STATE]);
+export const buildSwitchMatrixState = (protocolVersion = 0) =>
+  protocolVersion >= VIA_MATRIX_OFFSET_PROTOCOL
+    ? viaReport([VIA_CMD.GET_KEYBOARD_VALUE, VIA_VALUE.SWITCH_MATRIX_STATE, 0]) // row offset 0
+    : viaReport([VIA_CMD.GET_KEYBOARD_VALUE, VIA_VALUE.SWITCH_MATRIX_STATE]);
+
+/** VIA protocol 12 added a row-offset byte to SWITCH_MATRIX_STATE: rows start one byte later. */
+export const VIA_MATRIX_OFFSET_PROTOCOL = 0x000c;
+
+/** Reply to GET_PROTOCOL_VERSION (0x01) → [0x01, hi, lo]. */
+export function parseViaProtocolVersion(reply) {
+  return reply && reply[0] === VIA_CMD.GET_PROTOCOL_VERSION ? (reply[1] << 8) | reply[2] : 0;
+}
+
+/**
+ * Decode a SWITCH_MATRIX_STATE reply into one bitmask per row (bit n = column n). Each row is
+ * ceil(cols/8) bytes, most significant first; protocol 9-11 start at byte 2, protocol 12+ at 3.
+ */
+export function decodeSwitchMatrix(reply, protocolVersion, rows, cols) {
+  const bytesPerRow = Math.ceil(cols / 8);
+  const start = protocolVersion >= VIA_MATRIX_OFFSET_PROTOCOL ? 3 : 2;
+  const out = [];
+  for (let r = 0; r < rows; r++) {
+    let bits = 0;
+    for (let b = 0; b < bytesPerRow; b++) bits = (bits * 256) + (reply[start + r * bytesPerRow + b] || 0);
+    out.push(bits);
+  }
+  return out;
+}
+
+// ---- Vial unlock ----
+// Vial firmware only reports the switch matrix once unlocked: the user holds the unlock keys
+// (Esc + Left Ctrl on the AL80) for ~5 s while the host polls. Stock VIA firmware has no 0xFE
+// prefix and answers 0xFF (unhandled), which the parsers below reject.
+const VIAL_PREFIX = 0xfe;
+export const VIAL_CMD = Object.freeze({ UNLOCK_STATUS: 0x05, UNLOCK_START: 0x06, UNLOCK_POLL: 0x07, LOCK: 0x08 });
+export const buildVialUnlockStatus = () => viaReport([VIAL_PREFIX, VIAL_CMD.UNLOCK_STATUS]);
+export const buildVialUnlockStart = () => viaReport([VIAL_PREFIX, VIAL_CMD.UNLOCK_START]);
+export const buildVialUnlockPoll = () => viaReport([VIAL_PREFIX, VIAL_CMD.UNLOCK_POLL]);
+export const buildVialLock = () => viaReport([VIAL_PREFIX, VIAL_CMD.LOCK]);
+
+/**
+ * Reply to UNLOCK_STATUS: the firmware fills the report with 0xFF, then writes [unlocked,
+ * inProgress, row, col, row, col...] for the unlock keys. Returns null for anything else.
+ */
+export function parseVialUnlockStatus(reply) {
+  if (!reply || reply.length < 32 || reply[0] > 1 || reply[1] > 1) return null;
+  for (let i = 20; i < 32; i++) if (reply[i] !== 0xff) return null;
+  const keys = [];
+  for (let i = 2; i + 1 < 20 && reply[i] !== 0xff; i += 2) keys.push({ row: reply[i], col: reply[i + 1] });
+  return { unlocked: reply[0] === 1, inProgress: reply[1] === 1, keys };
+}
+
+/** Reply to UNLOCK_POLL → {unlocked, inProgress, counter} (counter counts down while the keys are held). */
+export function parseVialUnlockPoll(reply) {
+  if (!reply || reply[0] > 1 || reply[1] > 1) return null;
+  return { unlocked: reply[0] === 1, inProgress: reply[1] === 1, counter: reply[2] };
+}
 /** get_keyboard_value / FIRMWARE_VERSION (0x02 0x04) → reply [02, 04, v3, v2, v1, v0]: the 32-bit VIA firmware version. */
 export const buildFirmwareVersion = () => viaReport([VIA_CMD.GET_KEYBOARD_VALUE, VIA_VALUE.FIRMWARE_VERSION]);
 /** set_keyboard_value / DEVICE_INDICATION (0x03 0x05): ask the board to flash its LEDs to identify itself. */
