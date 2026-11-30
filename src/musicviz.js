@@ -4,6 +4,8 @@
 // that reads as flicker: brightness pumps on every transient and the colour hops between bands.
 // These styles give the sound a shape on the keys instead:
 //   Spectrum  bars across the board, bass on the left, treble on the right, rising from the bottom row
+//   Piano     one key per note: each row is an octave (lowest at the bottom), each column one of the
+//             12 notes, so a melody walks across the board and a chord lights its own keys
 //   Ripples   a ring spreads out from the middle of the board on each beat
 //   Glow      the whole board breathes with the loudness, slowly, no per-transient pumping
 // and two whole-board styles carried over from the first version, smoothed:
@@ -16,11 +18,13 @@
 // with the frame rate the host manages to send at.
 
 export const STYLE = Object.freeze({
-  FOLLOW: 'follow', ONE: 'one', SPECTRUM: 'spectrum', RIPPLES: 'ripples', GLOW: 'glow',
+  FOLLOW: 'follow', ONE: 'one', SPECTRUM: 'spectrum', PIANO: 'piano', RIPPLES: 'ripples', GLOW: 'glow',
 });
-export const STYLES = Object.freeze([STYLE.FOLLOW, STYLE.ONE, STYLE.SPECTRUM, STYLE.RIPPLES, STYLE.GLOW]);
+export const STYLES = Object.freeze([STYLE.FOLLOW, STYLE.ONE, STYLE.SPECTRUM, STYLE.PIANO, STYLE.RIPPLES, STYLE.GLOW]);
 /** Styles that need a colour per key (custom firmware only). */
-export const PER_KEY = Object.freeze(new Set([STYLE.SPECTRUM, STYLE.RIPPLES]));
+export const PER_KEY = Object.freeze(new Set([STYLE.SPECTRUM, STYLE.PIANO, STYLE.RIPPLES]));
+/** FFT size each style wants: Piano needs fine pitch steps in the low notes, the rest want speed. */
+export const fftSizeFor = (style) => (style === STYLE.PIANO ? 8192 : 2048);
 
 // Logical LED order (keyboard.json rgb_matrix.layout), which is the order 0x49 uses.
 export const LED_X = Object.freeze([
@@ -42,7 +46,8 @@ export const LED_Y = Object.freeze([
 export const LED_COUNT = LED_X.length; // 82
 const MAX_X = 224, MAX_Y = 64;
 
-export const BANDS = 14;
+export const BANDS = 14;          // default number of Spectrum bars
+export const MIN_BARS = 8, MAX_BARS = 24;
 const F_LO = 40, F_HI = 14000;
 // Analyser byte scale (set analyser.minDecibels/maxDecibels to these in the host).
 export const MIN_DB = -85, MAX_DB = -20;
@@ -52,10 +57,10 @@ const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smoothstep = (x) => { const t = clamp01(x); return t * t * (3 - 2 * t); };
 
 /** Per-run state. */
-export function newVizState() {
+export function newVizState(bars = BANDS) {
   return {
-    bands: new Float32Array(BANDS),   // smoothed, normalised 0..1
-    avg: new Float32Array(BANDS),     // each band's level over the last few seconds (byte scale 0..1)
+    bands: new Float32Array(bars),    // smoothed, normalised 0..1
+    avg: new Float32Array(bars),      // each band's level over the last few seconds (byte scale 0..1)
     primed: false,
     level: 0,                         // smoothed loudness 0..1
     glow: 0,                          // slower loudness for Glow
@@ -66,24 +71,90 @@ export function newVizState() {
     rings: [],                        // {t0, hue}
     hueDrift: 0,                      // Glow's slowly turning hue (0..255)
     centre: 0.3,                      // Follow: where the sound sits, 0 = bass .. 1 = treble
-    raw: new Float32Array(BANDS),     // this frame's band levels before normalising (byte scale)
+    raw: new Float32Array(bars),      // this frame's band levels before normalising (byte scale)
+    notes: new Float32Array(PIANO_NOTES), // Piano: smoothed level per note
     hueKick: 0,                       // extra hue added on beats, eased in
   };
 }
 
-/** FFT bin range for each band, log-spaced between F_LO and F_HI. */
-export function bandBins(sampleRate, fftSize) {
+/** FFT bin range for each of `bars` bands, log-spaced between F_LO and F_HI. Carries .binHz. */
+export function bandBins(sampleRate, fftSize, bars = BANDS) {
+  const n = Math.max(MIN_BARS, Math.min(MAX_BARS, Math.round(bars) || BANDS));
   const binHz = sampleRate / fftSize;
   const maxBin = fftSize / 2 - 1;
   const out = [];
-  for (let b = 0; b < BANDS; b++) {
-    const f0 = F_LO * Math.pow(F_HI / F_LO, b / BANDS);
-    const f1 = F_LO * Math.pow(F_HI / F_LO, (b + 1) / BANDS);
+  for (let b = 0; b < n; b++) {
+    const f0 = F_LO * Math.pow(F_HI / F_LO, b / n);
+    const f1 = F_LO * Math.pow(F_HI / F_LO, (b + 1) / n);
     const lo = Math.max(1, Math.min(maxBin, Math.floor(f0 / binHz)));
     const hi = Math.max(lo, Math.min(maxBin, Math.ceil(f1 / binHz) - 1));
     out.push([lo, hi]);
   }
+  out.binHz = binHz;
   return out;
+}
+
+// ---- Piano ----
+export const PIANO_LOW = 36;                 // C2, the bottom row's first note
+export const PIANO_OCTAVES = 6;              // one per row of keys
+export const PIANO_NOTES = PIANO_OCTAVES * 12;
+const ROW_OF_Y = (y) => (y >= 60 ? 0 : y >= 52 ? 1 : y >= 39 ? 2 : y >= 26 ? 3 : y >= 13 ? 4 : 5);
+/** Which note each LED shows: row = octave (bottom lowest), column = one of 12 notes left to right. */
+export const LED_NOTE = Object.freeze(LED_X.map((x, i) => ROW_OF_Y(LED_Y[i]) * 12 + Math.min(11, Math.floor(x / MAX_X * 12))));
+export const noteHz = (midi) => 440 * Math.pow(2, (midi - 69) / 12);
+
+/** FFT bin range within half a semitone of each piano note. */
+export function noteBins(sampleRate, fftSize) {
+  const binHz = sampleRate / fftSize;
+  const maxBin = fftSize / 2 - 1;
+  const out = [];
+  for (let n = 0; n < PIANO_NOTES; n++) {
+    const f = noteHz(PIANO_LOW + n);
+    const lo = Math.max(1, Math.min(maxBin, Math.round(f * Math.pow(2, -1 / 24) / binHz)));
+    const hi = Math.max(lo, Math.min(maxBin, Math.round(f * Math.pow(2, 1 / 24) / binHz)));
+    out.push([lo, hi]);
+  }
+  return out;
+}
+
+/**
+ * Piano: how strongly each note is sounding. A note lights when its pitch stands out as a peak
+ * above the notes two and three semitones either side (so broad noise like drums doesn't light
+ * everything), isn't just spill from a louder neighbour, and is within ~20 dB of the loudest note.
+ * @param {{noteBins:Array, dt:number, fall:number, active:boolean}} o
+ */
+export function analyseNotes(freq, state, o) {
+  const dt = Math.max(1, Math.min(100, o.dt || 33));
+  const fallMs = 120 + 780 * clamp01(o.fall == null ? 0.5 : o.fall);
+  const e = new Float32Array(PIANO_NOTES);
+  let top = 0;
+  for (let n = 0; n < PIANO_NOTES; n++) {
+    const [lo, hi] = o.noteBins[n];
+    let m = 0;
+    for (let i = lo; i <= hi; i++) if (freq[i] > m) m = freq[i];
+    e[n] = m / 255;
+    if (e[n] > top) top = e[n];
+  }
+  for (let n = 0; n < PIANO_NOTES; n++) {
+    let ls = 0, lc = 0;
+    for (const d of [-3, -2, 2, 3]) {
+      const k = n + d;
+      if (k >= 0 && k < PIANO_NOTES) { ls += e[k]; lc++; }
+    }
+    const local = lc ? ls / lc : 0;
+    // A loud note spills into the next semitone's bins, and smears into both neighbours for a moment
+    // when it starts. Only the stronger of two neighbouring semitones lights.
+    const side = Math.max(n > 0 ? e[n - 1] : 0, n < PIANO_NOTES - 1 ? e[n + 1] : 0);
+    const strength = o.active
+      ? smoothstep((e[n] - local) / 0.12) * smoothstep((e[n] - (top - 0.3)) / 0.15) * smoothstep((e[n] - 0.15) / 0.15)
+        * smoothstep((e[n] - side + 0.015) / 0.015)
+      : 0;
+    const cur = state.notes[n];
+    state.notes[n] = strength > cur
+      ? cur + (strength - cur) * Math.min(1, dt / 25)
+      : Math.max(strength, cur - dt / fallMs);
+  }
+  return state.notes;
 }
 
 /** RMS of a byte waveform as a fraction of full scale (0..1). */
@@ -125,8 +196,15 @@ export function analyse(freq, wave, state, o) {
   // music is 25-40 dB below the bass.) A band also has to clear an absolute floor to light at all,
   // so empty bands stay dark instead of sitting at "average".
   const bins = o.bins;
+  const nb = bins.length;
+  if (state.bands.length !== nb) {       // the number of bars changed: start the bands afresh
+    state.bands = new Float32Array(nb);
+    state.avg = new Float32Array(nb);
+    state.raw = new Float32Array(nb);
+    state.primed = false;
+  }
   const avgRate = Math.min(1, dt / 3000);
-  for (let b = 0; b < BANDS; b++) {
+  for (let b = 0; b < nb; b++) {
     const [lo, hi] = bins[b];
     let sum = 0;
     for (let i = lo; i <= hi; i++) sum += freq[i];
@@ -145,7 +223,10 @@ export function analyse(freq, wave, state, o) {
   if (active) state.primed = true;
 
   // Beats: a jump in low-end energy well above its recent average, at most every 180 ms.
-  const lowHi = Math.min(2, BANDS - 1);
+  // the bands up to ~160 Hz (kick drum and bass)
+  const binHz = bins.binHz || 23.4;
+  let lowHi = 0;
+  while (lowHi + 1 < nb && (bins[lowHi + 1][1] + 1) * binHz <= 160) lowHi++;
   let low = 0;
   for (let b = 0; b <= lowHi; b++) {
     const [lo, hi] = bins[b];
@@ -178,9 +259,10 @@ export function hsvToRgb(h, s, v) {
 
 /** Band level at a horizontal position (0..1 across the board), linearly between band centres. */
 function bandAt(bands, u) {
-  const f = clamp01(u) * (BANDS - 1);
+  const n = bands.length;
+  const f = clamp01(u) * (n - 1);
   const i = Math.floor(f), t = f - i;
-  return i >= BANDS - 1 ? bands[BANDS - 1] : bands[i] * (1 - t) + bands[i + 1] * t;
+  return i >= n - 1 ? bands[n - 1] : bands[i] * (1 - t) + bands[i + 1] * t;
 }
 
 /**
@@ -217,6 +299,16 @@ export function render(style, an, state, o) {
       const lit = smoothstep((h - (0.06 + rowFromBottom * 0.8)) / 0.14);
       const v = 0.05 + 0.95 * lit;                         // faint floor so the board isn't black
       put(i, hueAt(u, colour), colour.rainbow ? 255 : colour.sat, v);
+    }
+    return out;
+  }
+
+  if (style === STYLE.PIANO) {
+    for (let i = 0; i < LED_COUNT; i++) {
+      const note = LED_NOTE[i];
+      const pc = note % 12;
+      const hue = colour.rainbow ? Math.round(pc * 256 / 12) : colour.hue;
+      put(i, hue, colour.rainbow ? 255 : colour.sat, 0.03 + 0.97 * state.notes[note]);
     }
     return out;
   }
@@ -291,9 +383,10 @@ export function followHSV(an, state, o) {
   if (an.active) {
     // Weight each band by how far it sits above the floor, in power terms so loud parts lead.
     let wsum = 0, psum = 0;
-    for (let b = 0; b < BANDS; b++) {
+    const n = state.raw.length;
+    for (let b = 0; b < n; b++) {
       const w = Math.max(0, state.raw[b] - 0.15) ** 2;
-      wsum += w; psum += w * (b / (BANDS - 1));
+      wsum += w; psum += w * (b / (n - 1));
     }
     if (wsum > 0) {
       // Stretch: music's centre lives in roughly the lower two thirds of the bands.

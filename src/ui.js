@@ -2932,6 +2932,8 @@ function setupLightingMusic(controls, fx) {
   const musicMode = $('#musicMode');
   const musicStyleNote = $('#musicStyleNote');
   const musicColours = $('#musicColours');
+  const musicBars = $('#musicBars');
+  const musicBarsOut = $('#musicBarsOut');
   const musicColor = $('#musicColor');
   const musicCap = $('#musicCap');
   const musicCapOut = $('#musicCapOut');
@@ -2963,6 +2965,7 @@ function setupLightingMusic(controls, fx) {
     follow: 'The whole board takes the colour of the sound: red for bass, through green, to blue and violet for treble. It glides rather than jumps.',
     one: 'Your colour on the whole board, brightening and dimming with the music.',
     spectrum: 'Bars across the keys: bass on the left, treble on the right, rising from the bottom row as it gets louder.',
+    piano: 'One key per note. Each row is an octave, lowest at the bottom; each column is one of the 12 notes, C on the left. Best with piano and clear melodies; it reacts about a sixth of a second late.',
     ripples: 'Each beat sends a ring out from the middle of the board.',
     glow: 'The whole board brightens and dims with the music, slowly enough not to flicker.',
   };
@@ -2975,6 +2978,7 @@ function setupLightingMusic(controls, fx) {
     musicColours?.closest('.music-control')?.toggleAttribute('hidden', !hasColours);
     const usesPicker = style === viz.STYLE.ONE || (hasColours && musicColours?.value === 'one');
     musicColor?.closest('.music-control')?.toggleAttribute('hidden', !usesPicker);
+    musicBars?.closest('.music-control')?.toggleAttribute('hidden', style !== viz.STYLE.SPECTRUM);
   };
   // Carry over the style chosen in the first version of music mode.
   try {
@@ -2990,6 +2994,10 @@ function setupLightingMusic(controls, fx) {
   if (musicColor) persist(musicColor, 'musicColor');
   renderMusicStyle();
   persist(musicCap, 'musicCap255', (el) => { musicCapOut.textContent = el.value; });
+  if (musicBars) {
+    persist(musicBars, 'musicBars', (el) => { musicBarsOut.textContent = el.value; });
+    musicBars.addEventListener('input', () => { musicBarsOut.textContent = musicBars.value; });
+  }
   persist(musicDecay, 'musicDecay', (el) => { musicDecayOut.textContent = el.value + '%'; });
   if (musicThreshold) persist(musicThreshold, 'musicThreshold', renderMusicThreshold);
   musicCap.addEventListener('input', () => { musicCapOut.textContent = musicCap.value; });
@@ -3093,12 +3101,15 @@ function setupLightingMusic(controls, fx) {
     }
     const srcNode = audioCtx.createMediaStreamSource(mediaStream);
     const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 2048;                       // ~23 Hz per bin: enough to tell bass notes apart
+    analyser.fftSize = viz.fftSizeFor(currentStyle()); // 2048 (~23 Hz per bin); Piano 8192 (~6 Hz)
     analyser.smoothingTimeConstant = 0.3;          // musicviz does its own timed smoothing
     analyser.minDecibels = viz.MIN_DB;
     analyser.maxDecibels = viz.MAX_DB;
     srcNode.connect(analyser);                     // NEVER analyser.connect(destination)
-    const bins = viz.bandBins(audioCtx.sampleRate, analyser.fftSize);
+    const sampleRate = audioCtx.sampleRate;
+    const barCount = () => (musicBars ? +musicBars.value : viz.BANDS);
+    let bins = viz.bandBins(sampleRate, analyser.fftSize, barCount());
+    let pianoBins = viz.noteBins(sampleRate, analyser.fftSize);
 
     setStatus(musicStatus, 'Checking the firmware…');
     const fw = await fwPromise;
@@ -3115,9 +3126,9 @@ function setupLightingMusic(controls, fx) {
       if (startToken !== audioToken) { stopMusic(); return; }
     }
 
-    const freq = new Uint8Array(analyser.frequencyBinCount);
-    const wave = new Uint8Array(analyser.fftSize);
-    const state = viz.newVizState();
+    let freq = new Uint8Array(analyser.frequencyBinCount);
+    let wave = new Uint8Array(analyser.fftSize);
+    const state = viz.newVizState(barCount());
     const token = ++audioToken;
     const frameMs = fw === 'custom' ? 1000 / 30 : 1000 / 40;
     let lastFrameAt = null;
@@ -3131,15 +3142,27 @@ function setupLightingMusic(controls, fx) {
       }
       const dt = lastFrameAt == null ? frameMs : now - lastFrameAt;
       lastFrameAt = now;
+      const style = currentStyle();
+      // Styles and the bar count can change while running: resize the analysis to match.
+      const wantFft = viz.fftSizeFor(style);
+      if (analyser.fftSize !== wantFft) {
+        analyser.fftSize = wantFft;
+        freq = new Uint8Array(analyser.frequencyBinCount);
+        wave = new Uint8Array(analyser.fftSize);
+        bins = viz.bandBins(sampleRate, wantFft, barCount());
+        pianoBins = viz.noteBins(sampleRate, wantFft);
+      } else if (bins.length !== Math.max(viz.MIN_BARS, Math.min(viz.MAX_BARS, barCount()))) {
+        bins = viz.bandBins(sampleRate, wantFft, barCount());
+      }
       analyser.getByteFrequencyData(freq);
       analyser.getByteTimeDomainData(wave);
       const cap = Math.max(0, Math.min(255, +musicCap.value || 0)) / 255;
       const threshold = musicThreshold ? +musicThreshold.value / 100 * 0.5 : 0.02;
       const fall = Math.max(0, Math.min(100, +musicDecay.value || 0)) / 100;
       const picked = musicColor ? rgbToHueSat(musicColor.value) : { hue: 0, sat: 255 };
-      const style = currentStyle();
       const colour = { rainbow: style !== viz.STYLE.ONE && musicColours?.value !== 'one', hue: picked.hue, sat: picked.sat };
       const an = viz.analyse(freq, wave, state, { bins, now, dt, threshold, fall });
+      if (style === viz.STYLE.PIANO) viz.analyseNotes(freq, state, { noteBins: pianoBins, dt, fall, active: an.active });
       renderMusicLevel(viz.waveRms(wave));
       let packets;
       if (fw === 'custom') {

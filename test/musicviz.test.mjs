@@ -210,4 +210,101 @@ ok('whole-board styles paint every key the same', () => {
   }
 });
 
+// ---- Piano ----
+const PFFT = 8192;
+const nbins = viz.noteBins(SR, PFFT);
+// A piano-ish tone: the fundamental plus fading harmonics, over a low noise floor.
+function tones(midis, floor = 40) {
+  const f = new Uint8Array(PFFT / 2).fill(floor);
+  const binHz = SR / PFFT;
+  for (const m of midis) {
+    const hz = viz.noteHz(m);
+    [[1, 230], [2, 190], [3, 160], [4, 130]].forEach(([h, lvl]) => {
+      const b = Math.round((hz * h) / binHz);
+      for (let d = -1; d <= 1; d++) if (b + d < f.length) f[b + d] = Math.max(f[b + d], lvl - Math.abs(d) * 30);
+    });
+  }
+  return f;
+}
+const pianoRun = (freq, ms = 400) => {
+  const s = viz.newVizState();
+  for (let t = 0; t < ms; t += 33) viz.analyseNotes(freq, s, { noteBins: nbins, dt: 33, fall: 0.5, active: true });
+  return s;
+};
+const lit = (s) => [...s.notes].map((v, i) => [i, v]).filter(([, v]) => v > 0.5).map(([i]) => i + viz.PIANO_LOW);
+
+ok('piano: every LED shows a note, rows go up in octaves, columns across the 12 notes', () => {
+  assert.equal(viz.LED_NOTE.length, 82);
+  const esc = viz.LED_NOTE[0], space = viz.LED_NOTE[73];
+  assert.equal(Math.floor(esc / 12), 5, 'F-key row is the top octave');
+  assert.equal(Math.floor(space / 12), 0, 'bottom row is the lowest octave');
+  const cols = new Set(viz.LED_NOTE.filter((n) => Math.floor(n / 12) === 3).map((n) => n % 12));
+  assert.equal(cols.size, 12, 'the middle rows cover all 12 notes');
+});
+
+ok('piano: note bins are separate for neighbouring semitones from C3 up', () => {
+  for (let n = 12; n < viz.PIANO_NOTES - 1; n++) assert.ok(nbins[n][1] < nbins[n + 1][0] || nbins[n][0] < nbins[n + 1][0], `note ${n}`);
+  for (let n = 12; n < viz.PIANO_NOTES - 1; n++) assert.ok(nbins[n][0] !== nbins[n + 1][0], `C3+ notes ${n} and ${n + 1} share a bin`);
+});
+
+ok('piano: middle C lights C4 and nothing far from it', () => {
+  const on = lit(pianoRun(tones([60])));
+  assert.ok(on.includes(60), `lit: ${on}`);
+  // its harmonics may show as the C and G above, but not unrelated notes
+  for (const m of on) assert.ok([60, 72, 79, 84].includes(m), `unexpected note ${m} in ${on}`);
+});
+
+ok('piano: a C major chord lights C, E and G', () => {
+  const on = lit(pianoRun(tones([60, 64, 67])));
+  for (const m of [60, 64, 67]) assert.ok(on.includes(m), `missing ${m} in ${on}`);
+  assert.ok(!on.includes(62) && !on.includes(65), `in-between notes lit: ${on}`);
+});
+
+ok('piano: broadband noise lights almost nothing', () => {
+  const noisy = Uint8Array.from({ length: PFFT / 2 }, (_, i) => 150 + ((i * 7919) % 23));
+  assert.ok(lit(pianoRun(noisy)).length <= 4);
+});
+
+ok('piano: the note fades after it stops', () => {
+  const s = pianoRun(tones([60]));
+  for (let t = 0; t < 1500; t += 33) viz.analyseNotes(new Uint8Array(PFFT / 2).fill(40), s, { noteBins: nbins, dt: 33, fall: 0.5, active: true });
+  assert.ok(s.notes[60 - viz.PIANO_LOW] < 0.05);
+});
+
+ok('piano renders the lit note on its own key', () => {
+  const s = pianoRun(tones([60]));
+  const rgb = viz.render(viz.STYLE.PIANO, { active: true, level: 0.5, bands: s.bands }, s, { now: 0, colour: { rainbow: true } });
+  const cKeys = viz.LED_NOTE.map((n, i) => [n, i]).filter(([n]) => n === 60 - viz.PIANO_LOW).map(([, i]) => i);
+  const dKeys = viz.LED_NOTE.map((n, i) => [n, i]).filter(([n]) => n === 62 - viz.PIANO_LOW).map(([, i]) => i);
+  assert.ok(cKeys.length && dKeys.length);
+  assert.ok(lum(rgb, cKeys[0]) > 4 * lum(rgb, dKeys[0]));
+});
+
+// ---- number of Spectrum bars ----
+ok('spectrum bars: 20 bars works and spreads across the board', () => {
+  const b20 = viz.bandBins(SR, FFT, 20);
+  assert.equal(b20.length, 20);
+  assert.equal(viz.bandBins(SR, FFT, 99).length, viz.MAX_BARS);
+  const s = viz.newVizState();
+  let an;
+  const sp20 = (per) => { const f = new Uint8Array(FFT / 2); b20.forEach(([lo, hi], b) => { for (let i = lo; i <= hi; i++) f[i] = per[b]; }); return f; };
+  for (let t = 0; t < 3000; t += 33) an = viz.analyse(sp20(new Array(20).fill(140)), wave(0.3), s, { ...opts(t), bins: b20 });
+  assert.equal(an.bands.length, 20);
+  const rgb = viz.render(viz.STYLE.SPECTRUM, an, s, { now: 3000, colour: { rainbow: true } });
+  assert.equal(rgb.length, 246);
+});
+
+ok('beats still work with a different number of bars', () => {
+  const b10 = viz.bandBins(SR, FFT, 10);
+  const s = viz.newVizState(10);
+  let beats = 0;
+  for (let t = 0; t < 4000; t += 33) {
+    const kick = t % 500 < 70;
+    const f = new Uint8Array(FFT / 2);
+    b10.forEach(([lo, hi], b) => { for (let i = lo; i <= hi; i++) f[i] = b < 2 ? (kick ? 230 : 120) : 140; });
+    if (viz.analyse(f, wave(0.3), s, { ...opts(t), bins: b10 }).beat) beats++;
+  }
+  assert.ok(beats >= 6, `${beats} beats`);
+});
+
 console.log(`\n${pass} checks passed.`);

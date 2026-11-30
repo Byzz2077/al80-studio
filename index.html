@@ -533,11 +533,15 @@
                   <option value="follow">Follow the frequencies</option>
                   <option value="one">One colour</option>
                   <option value="spectrum">Spectrum</option>
+                  <option value="piano">Piano</option>
                   <option value="ripples">Ripples on the beat</option>
                   <option value="glow">Glow</option>
                 </select>
               </label>
               <p id="musicStyleNote" class="hint music-style-note"></p>
+              <label class="music-control music-bars music-range slider"><span class="slider-head">Bars <output id="musicBarsOut">14</output></span>
+                <input id="musicBars" type="range" min="8" max="24" value="14" />
+              </label>
               <label class="music-control music-colours">Colours
                 <select id="musicColours">
                   <option value="rainbow">Rainbow</option>
