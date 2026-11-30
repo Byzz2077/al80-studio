@@ -309,6 +309,9 @@ function init() {
   setupKeymap();
   setupSlots();
   setupEasterEgg();
+  setupScreenPreview();
+  setupLightingTabs();
+  setupAccent();
   reflectConnection();
 }
 
@@ -368,8 +371,10 @@ function setupHeader() {
     if (n.connected && !was) {
       devLog('Connected', { ok: true });
       setNowShowing('unknown'); // fresh connect — app can't read device state back
+      showDeviceFacts();
     }
     if (!n.connected && was) devLog('Disconnected', {});
+    if (!n.connected) { const f = $('#deviceFacts'); if (f) f.hidden = true; }
     if (!n.connected) setNowShowing('unknown');
     reflectConnection();
   });
@@ -383,6 +388,7 @@ function setupHeader() {
       if (warn) warn.hidden = true;
       setNowShowing('unknown');
       reflectConnection();
+      showDeviceFacts();
     }
   } catch { /* ignore */ }
 }
@@ -487,6 +493,132 @@ function setupTabs() {
   });
   rovingTabindex(tabs);
   wireTablistArrows($('.tabs'));
+}
+
+// ---- the screen in the rail ---------------------------------------------------
+// Each Screen tool marks its preview with [data-screen]. The preview of the open tool is moved into
+// the rail's bezel so the screen stays in view while the controls change; the others wait in their
+// panels behind a comment marker. The rail keeps showing the last Screen tool in Lighting and Keys.
+function setupScreenPreview() {
+  const slot = $('#screenSlot');
+  const caption = $('#screenCaption');
+  if (!slot) return;
+  const byTab = new Map();
+  const homes = new Map();
+  $$('[data-screen]').forEach((node) => {
+    const panel = node.closest('.panel[data-panel]');
+    if (!panel) return;
+    const mark = document.createComment(' screen preview ');
+    node.before(mark);
+    homes.set(node, mark);
+    byTab.set(panel.dataset.panel, node);
+  });
+  let shown = null;
+  function show(node) {
+    if (node === shown) return;
+    if (shown) homes.get(shown).after(shown);
+    shown = node || null;
+    if (shown) slot.appendChild(shown);
+    slot.dataset.empty = String(!shown);
+    if (caption) caption.textContent = (shown && shown.dataset.screenCaption) || 'Screen preview';
+  }
+  const sync = () => {
+    const open = $$('.panel[data-panel]').find((p) => !p.hidden);
+    if (open) show(byTab.get(open.dataset.panel));
+  };
+  $$('.tab').forEach((t) => t.addEventListener('click', sync));
+  sync();
+
+  // Give Now Playing a card before the first track arrives.
+  const np = $('#npPreview');
+  if (np) {
+    try { drawFrame(np.getContext('2d'), renderNowPlayingCard({ title: 'Nothing playing', artist: 'Spotify', progress: 0, paused: true })); }
+    catch { /* the placeholder is cosmetic */ }
+  }
+}
+
+// ---- lighting sub-tabs --------------------------------------------------------
+function setupLightingTabs() {
+  const tabs = $$('.ltab');
+  const panels = $$('.lpanel[data-lpanel]');
+  tabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      tabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+      rovingTabindex(tabs);
+      panels.forEach((p) => { p.hidden = p.dataset.lpanel !== tab.dataset.ltab; });
+    });
+  });
+  rovingTabindex(tabs);
+  wireTablistArrows($('.ltabs'));
+}
+
+// ---- accent follows the keyboard's lighting colour ------------------------------
+// The colour is lifted into a readable lightness range against the dark UI, and text placed on it
+// switches between near-black and white by luminance.
+function accentFrom(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  let r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  let h = 0, s = 0, l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h /= 6;
+  }
+  l = Math.min(0.82, Math.max(0.58, l));
+  s = Math.min(s, 0.9);
+  const hue = (p, q, t) => {
+    if (t < 0) t += 1; if (t > 1) t -= 1;
+    if (t < 1 / 6) return p + (q - p) * 6 * t;
+    if (t < 1 / 2) return q;
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+    return p;
+  };
+  if (s === 0) { r = g = b = l; } else {
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+    r = hue(p, q, h + 1 / 3); g = hue(p, q, h); b = hue(p, q, h - 1 / 3);
+  }
+  const lin = (c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const css = (k) => Math.round(k * 255);
+  return {
+    accent: `rgb(${css(r)} ${css(g)} ${css(b)})`,
+    press: `rgb(${css(r * 0.85)} ${css(g * 0.85)} ${css(b * 0.85)})`,
+    ink: lum > 0.28 ? '#121315' : '#ffffff',
+  };
+}
+function setupAccent() {
+  const input = $('#lightColor');
+  if (!input) return;
+  const apply = () => {
+    const a = accentFrom(input.value);
+    if (!a) return;
+    const root = document.documentElement.style;
+    root.setProperty('--accent', a.accent);
+    root.setProperty('--accent-press', a.press);
+    root.setProperty('--accent-ink', a.ink);
+  };
+  input.addEventListener('input', apply);
+  input.addEventListener('change', apply);
+  apply();
+}
+
+// ---- one-shot device facts on connect ---------------------------------------------
+// Asked once per connection, never polled: any report wakes the keyboard from idle.
+async function showDeviceFacts() {
+  const out = $('#deviceFacts');
+  if (!out) return;
+  out.hidden = true;
+  await sleep(300);
+  if (!connected) return;
+  const d = await viaTransact([0x4c], (x) => x[0] === 0x4c, 300).catch(() => null);
+  if (!d || d.length <= 61 || !d[61]) return; // stock firmware doesn't answer
+  const state = ['', ', charging', ', full'][d[59]] || '';
+  out.textContent = `Open firmware build ${d[61]}. Battery ${d[58]}%${state}.`;
+  out.hidden = false;
 }
 
 // The Now Playing live push is a host-driven poll loop that re-renders + pushes the card when the
@@ -1612,6 +1744,8 @@ class NowPlayingTab {
         progress: np.progress, paused: !np.isPlaying,
         elapsedMs: np.elapsedMs, durationMs: np.durationMs,
       });
+      const npCanvas = $('#npPreview');
+      if (npCanvas) drawFrame(npCanvas.getContext('2d'), frame);
       let packets;
       try { packets = proto.buildImageTransfer(frame); }
       catch (e) { setStatus(this.statusEl, 'Build failed: ' + ((e && e.message) || e), 'err'); return false; }
@@ -1724,20 +1858,7 @@ function setupWeatherTab() {
   // slotsLive's {title, artist} shape so the bar/cards render it the same way they do a track.
   const weatherBarInfo = (s) => ({ title: `${activeTemp(s)}° ${s.condition}`, artist: s.label });
 
-  // Decode a 96x160 RGB565-BE frame (the exact bytes buildImageTransfer sends) into the preview
-  // canvas. The CSS upscales it nearest-neighbor so the pixel icons + 5x7 font stay crisp.
-  function drawPreview(frame) {
-    const img = ctx.createImageData(proto.WIDTH, proto.HEIGHT);
-    const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
-    for (let i = 0, p = 0; i < frame.length; i += 2, p += 4) {
-      const v = view.getUint16(i, false);
-      img.data[p] = ((v >> 11) & 0x1f) << 3;      // R5 -> R8
-      img.data[p + 1] = ((v >> 5) & 0x3f) << 2;   // G6 -> G8
-      img.data[p + 2] = (v & 0x1f) << 3;          // B5 -> B8
-      img.data[p + 3] = 255;
-    }
-    ctx.putImageData(img, 0, 0);
-  }
+  const drawPreview = (frame) => drawFrame(ctx, frame);
 
   // Render a state into the preview and, when a keyboard is connected, push it to the LCD. lastPushKey
   // suppresses redundant device pushes — the picture ring isn't churned unless the reading changed.
@@ -1882,6 +2003,21 @@ const CARD_CONTAINERS = [
 // Now Playing pushes via the picture-page path (buildImageTransfer), so it owns the 'picture' area
 // while live. The device-bar's global live readout covers the "main" reading of it.
 const isLiveArea = (area) => npLive && area === 'picture';
+
+// Decode a 96x160 RGB565-BE frame (the exact bytes buildImageTransfer sends) into a canvas context.
+// The CSS upscales it nearest-neighbor so pixel icons and the 5x7 font stay crisp.
+function drawFrame(ctx, frame) {
+  const img = ctx.createImageData(proto.WIDTH, proto.HEIGHT);
+  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  for (let i = 0, p = 0; i < frame.length; i += 2, p += 4) {
+    const v = view.getUint16(i, false);
+    img.data[p] = ((v >> 11) & 0x1f) << 3;      // R5 -> R8
+    img.data[p + 1] = ((v >> 5) & 0x3f) << 2;   // G6 -> G8
+    img.data[p + 2] = (v & 0x1f) << 3;          // B5 -> B8
+    img.data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
 
 // ---- tiny DOM + time helpers ----
 function el(tag, cls, text) {

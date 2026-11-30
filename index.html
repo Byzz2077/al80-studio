@@ -4,74 +4,73 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>AL80 Studio</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2016%2016'%3E%3Crect%20width='16'%20height='16'%20rx='3'%20fill='%2314161a'/%3E%3Crect%20x='3'%20y='4'%20width='10'%20height='7'%20rx='1'%20fill='%237cc4ff'/%3E%3Crect%20x='6'%20y='12'%20width='4'%20height='1.5'%20rx='.75'%20fill='%233a3f47'/%3E%3C/svg%3E" />
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2016%2016'%3E%3Crect%20width='16'%20height='16'%20rx='3'%20fill='%231c1d20'/%3E%3Crect%20x='5'%20y='2.5'%20width='6'%20height='10'%20rx='1'%20fill='%2347e6d8'/%3E%3Crect%20x='4'%20y='13.5'%20width='8'%20height='1'%20rx='.5'%20fill='%2347e6d8'%20opacity='.5'/%3E%3C/svg%3E" />
+<link rel="preload" href="fonts/archivo-variable.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
 
 <div id="app" data-section="lcd">
-  <header class="app-header">
-    <div class="brand">
-      <h1>AL80 Studio</h1>
-      <span class="subtitle">YUNZII AL80 LCD control panel</span>
-    </div>
+
+  <!-- ====================== The keyboard: connection, screen, state ====================== -->
+  <aside class="rail" aria-label="Keyboard">
+    <h1 class="wordmark">AL80 <span>Studio</span></h1>
+
     <div class="conn" data-device-chrome>
       <span id="statusDot" class="dot" data-state="disconnected" aria-hidden="true"></span>
       <span id="statusText" class="status-text" aria-live="polite">Disconnected</span>
       <button id="connectBtn" type="button" class="btn primary">Connect</button>
     </div>
-  </header>
+    <p id="deviceFacts" class="device-facts" hidden></p>
 
-  <!-- Top-level sections: live device control vs. offline file tool -->
-  <nav class="sections" role="tablist" aria-label="AL80 Studio sections">
-    <button class="section-btn" role="tab" data-section="lcd" aria-selected="true" aria-controls="section-lcd">LCD</button>
-    <button class="section-btn" role="tab" data-section="keymap" aria-selected="false" aria-controls="section-keymap">Keymap</button>
-    <button class="section-btn" role="tab" data-section="lighting" aria-selected="false" aria-controls="section-lighting">Lighting</button>
-  </nav>
+    <!-- The screen: whatever the current Screen tool would send, at the panel's real shape. -->
+    <figure class="bezel">
+      <div id="screenSlot" class="screen" aria-live="off"></div>
+      <figcaption id="screenCaption" class="screen-caption">Screen preview</figcaption>
+    </figure>
 
-  <!-- ============================ LCD ============================ -->
-  <div class="section" id="section-lcd" role="tabpanel" data-section-panel="lcd">
-    <!-- Device status strip: what's on the LCD now + quick view switches.
-         This is a READOUT + shortcuts, not the editor nav (that's .tabs below). -->
-    <div class="device-bar" role="status" aria-label="Device state">
-      <div class="device-bar-state">
-        <span class="db-live">LCD</span>
-        <span class="db-label" title="Studio can't read the screen — this is the last thing it sent.">Last set by Studio</span>
+    <!-- What Studio last put on the screen + quick view switches. -->
+    <div class="device-bar" role="status" aria-label="Keyboard screen">
+      <p class="device-bar-state">
+        <span class="db-label" title="Studio can't read the screen; this is the last thing it sent.">On the keyboard</span>
         <span id="nsState" class="ns-state">unknown</span>
         <span id="nsTrack" class="ns-track-meta" hidden></span>
+      </p>
+      <div class="ns-switch" aria-label="Show on the keyboard">
+        <button id="nsClock" type="button" class="ns-chip device-action" data-view="clock" aria-pressed="false" title="Show the clock on the keyboard" disabled>Clock</button>
+        <button id="nsPicture" type="button" class="ns-chip device-action" data-view="picture" aria-pressed="false" title="Show the picture page on the keyboard" disabled>Picture</button>
+        <button id="nsGif" type="button" class="ns-chip device-action" data-view="gif" aria-pressed="false" title="Show the GIF page on the keyboard" disabled>GIF</button>
+        <button id="nsNowPlaying" type="button" class="ns-chip device-action" data-live="np" aria-pressed="false" title="Show the current Spotify track live" disabled>Now Playing</button>
+        <button id="nsWeather" type="button" class="ns-chip device-action" data-live="weather" aria-pressed="false" title="Show the weather live" disabled>Weather</button>
       </div>
-      <div class="device-bar-actions">
-        <span class="db-hint">show:</span>
-        <div class="ns-switch">
-          <button id="nsClock" type="button" class="ns-chip device-action" data-view="clock" aria-pressed="false" title="Switch the LCD to the clock view" disabled>Clock</button>
-          <button id="nsPicture" type="button" class="ns-chip device-action" data-view="picture" aria-pressed="false" title="Switch the LCD to the picture view" disabled>Picture</button>
-          <button id="nsGif" type="button" class="ns-chip device-action" data-view="gif" aria-pressed="false" title="Switch the LCD to the GIF view" disabled>GIF</button>
-          <button id="nsNowPlaying" type="button" class="ns-chip device-action" data-live="np" aria-pressed="false" title="Arm live Now Playing on the LCD" disabled>Now Playing</button>
-          <button id="nsWeather" type="button" class="ns-chip device-action" data-live="weather" aria-pressed="false" title="Arm live Weather on the LCD" disabled>Weather</button>
-        </div>
-        <span id="syncBadge" class="sync-badge" hidden>Syncing &middot; every 60s</span>
-      </div>
-
-      <!-- Overview strip: what Studio last PUSHED to each area (client-side memory, not a device
-           read). Filled by JS from the slot cache; click a thumb to jump to that tab. -->
+      <span id="syncBadge" class="sync-badge" hidden>Clock syncing every minute</span>
       <div class="db-overview" id="dbOverview" hidden>
-        <span class="db-label">Studio pushed</span>
+        <span class="db-label">Sent from here</span>
         <div class="db-thumbs" id="dbThumbs"></div>
       </div>
     </div>
 
-    <!-- Gate: non-blocking banner while disconnected. Editing/preview work offline;
-         only Send needs the device. -->
-    <div id="lcdGate" class="gate" hidden>
-      <div class="gate-text">
-        <strong>Not connected.</strong>
-        <span>Preview is available. To send, connect your AL80. Close YUNZII Web and VIA first; only one app can connect at once.</span>
-      </div>
-    </div>
+    <nav class="rail-links" aria-label="Help">
+      <a href="wiki/" target="_blank" rel="noopener">Wiki and docs</a>
+      <a href="wiki/how-to/now-playing/" target="_blank" rel="noopener">Now Playing setup</a>
+    </nav>
+  </aside>
 
-    <div class="lcd-body">
-      <!-- Content sub-nav: the editor. Each tab = one thing you can build & send. -->
-      <nav class="tabs" role="tablist" aria-label="LCD content">
+  <!-- ====================== Workspace: one job at a time ====================== -->
+  <div class="workspace">
+    <nav class="sections" role="tablist" aria-label="AL80 Studio sections">
+      <button class="section-btn" role="tab" data-section="lcd" aria-selected="true" aria-controls="section-lcd">Screen</button>
+      <button class="section-btn" role="tab" data-section="lighting" aria-selected="false" aria-controls="section-lighting">Lighting</button>
+      <button class="section-btn" role="tab" data-section="keymap" aria-selected="false" aria-controls="section-keymap">Keys</button>
+    </nav>
+
+    <!-- ============================ SCREEN ============================ -->
+    <div class="section" id="section-lcd" role="tabpanel" data-section-panel="lcd">
+      <div id="lcdGate" class="gate" hidden>
+        <p><strong>Not connected.</strong> You can prepare and preview everything; connect to send it. Close YUNZII's app and VIA first: only one app can talk to the keyboard at a time.</p>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Screen content">
         <button class="tab" role="tab" data-tab="clock" aria-selected="true" aria-controls="panel-clock">Clock</button>
         <button class="tab" role="tab" data-tab="picture" aria-selected="false" aria-controls="panel-picture">Picture</button>
         <button class="tab" role="tab" data-tab="gif" aria-selected="false" aria-controls="panel-gif">GIF</button>
@@ -82,679 +81,545 @@
 
       <main class="panels">
         <!-- CLOCK -->
-        <section class="panel" id="panel-clock" role="tabpanel" data-panel="clock">
-          <div class="panel-head">
-            <h2>Clock</h2>
-            <p class="muted">Send your computer's current time to the keyboard. Keep it synced to correct the clock automatically.</p>
+        <section class="panel" id="panel-clock" role="tabpanel" data-panel="clock" aria-labelledby="h-clock">
+          <h2 id="h-clock">Clock</h2>
+          <p class="lede">Sets the keyboard's clock from this computer.</p>
+
+          <div class="stack">
+            <button id="clockSendOnce" type="button" class="btn primary device-action" disabled>Send current time</button>
+            <label class="check"><input id="clock12hr" type="checkbox" /> 12-hour clock</label>
+            <label class="check"><input id="clockSync" type="checkbox" class="device-action" disabled /> Keep in sync <span class="hint">sends the time every minute, so drift never builds up</span></label>
+            <p id="clockStatus" class="statusline" role="status"></p>
           </div>
 
-          <div class="image-grid clock-grid">
-            <div class="image-controls clock-controls">
-              <label class="inline clock-format">
-                <input id="clock12hr" type="checkbox" />
-                12-hour clock (off = 24-hour)
-              </label>
-
-              <button id="clockSendOnce" type="button" class="btn primary block device-action" disabled>Send current time</button>
-
-              <label class="inline clock-sync">
-                <input id="clockSync" type="checkbox" class="device-action" disabled />
-                Keep synced &mdash; re-send every 60s
-              </label>
-              <p class="muted small clock-note">The keyboard clock can drift a few seconds each day. Sync sends the current time every minute to keep it accurate.</p>
-
-              <details class="disclosure clock-manual">
-                <summary>Set a specific time instead</summary>
-                <p class="muted small">Use this to show a different date or time. For normal use, choose <em>Send current time</em>.</p>
-                <div class="row">
-                  <label>Time
-                    <input id="clockTime" type="time" step="1" />
-                  </label>
-                  <label>Date
-                    <input id="clockDate" type="date" />
-                  </label>
-                </div>
-                <button id="clockSendManual" type="button" class="btn device-action" disabled>Send this time</button>
-              </details>
-
-              <p id="clockStatus" class="statusline" role="status"></p>
+          <details class="disclosure clock-manual">
+            <summary>Set a different time</summary>
+            <div class="row">
+              <label>Time <input id="clockTime" type="time" step="1" /></label>
+              <label>Date <input id="clockDate" type="date" /></label>
+              <button id="clockSendManual" type="button" class="btn device-action" disabled>Send this time</button>
             </div>
+          </details>
 
-            <figure class="image-preview clock-figure">
-              <div class="clock-face" role="img" aria-label="Current time preview">
-                <span id="clockLive" class="clock-live">--:--</span>
-                <span id="clockLiveDate" class="clock-live-date">&mdash;</span>
-              </div>
-              <figcaption class="muted small">Live now &middot; this is what Send pushes</figcaption>
-            </figure>
+          <div class="clock-face" data-screen data-screen-caption="Clock, live" role="img" aria-label="Current time preview">
+            <span id="clockLive" class="clock-live">--:--</span>
+            <span id="clockLiveDate" class="clock-live-date">&mdash;</span>
           </div>
         </section>
 
-        <!-- PICTURE (was "Image") -->
-        <section class="panel" id="panel-picture" role="tabpanel" data-panel="picture" hidden>
-          <div class="panel-head">
-            <h2>Picture</h2>
-            <p class="muted">Send a single still to the LCD.</p>
-          </div>
-          <div class="guide">
-            <span class="db-label">Which page?</span>
-            <ul>
-              <li><strong>Main page</strong> &mdash; shows beside the clock on the home screen.</li>
-              <li><strong>Picture page</strong> &mdash; fills the picture view (Fn + Picture) and uses one of the keyboard's 16 picture slots.</li>
-            </ul>
-          </div>
+        <!-- PICTURE -->
+        <section class="panel" id="panel-picture" role="tabpanel" data-panel="picture" aria-labelledby="h-picture" hidden>
+          <h2 id="h-picture">Picture</h2>
+          <p class="lede">A still image, beside the clock or as its own page.</p>
           <div class="slot-cards" id="cardsPicture" hidden></div>
-          <div class="image-grid">
-            <div class="image-controls">
-              <div id="imageDrop" class="dropzone">
-                <p>Drop an image here, or</p>
-                <label class="btn">Choose file
-                  <input id="imageFile" type="file" accept="image/*" hidden />
-                </label>
-                <p id="imageName" class="muted small"></p>
-              </div>
 
-              <label>Fit
-                <select id="imageFit">
-                  <option value="cover" selected>Cover (fill, crop)</option>
-                  <option value="contain">Contain (letterbox)</option>
-                  <option value="stretch">Stretch</option>
-                </select>
-              </label>
-
-              <label class="slider"><span class="slider-head">Brightness <output id="imageBrightnessOut">100%</output></span>
-                <input id="imageBrightness" type="range" min="0" max="200" value="100" />
-              </label>
-              <label class="slider"><span class="slider-head">Contrast <output id="imageContrastOut">100%</output></span>
-                <input id="imageContrast" type="range" min="0" max="200" value="100" />
-              </label>
-              <label class="slider"><span class="slider-head">Saturation <output id="imageSaturationOut">100%</output></span>
-                <input id="imageSaturation" type="range" min="0" max="200" value="100" />
-              </label>
-
-              <div class="row">
-                <label class="inline"><input id="imageGray" type="checkbox" /> Grayscale</label>
-                <label class="inline"><input id="imageDither" type="checkbox" /> Dither (blend colors with a fine pattern)</label>
-              </div>
+          <div class="dest-toggle" role="radiogroup" aria-label="Picture destination">
+            <div class="seg-radio">
+              <label><input type="radio" name="picDest" value="main" checked /> <span>Beside the clock</span></label>
+              <label><input type="radio" name="picDest" value="page" /> <span>Picture page</span></label>
             </div>
-
-            <div class="image-preview">
-              <p class="muted small" id="imagePreviewLabel">Preview (96&times;64 main page)</p>
-              <div class="preview-frame">
-                <img id="imagePreview" width="288" height="192" alt="Preview of the image as it will appear on the LCD" />
-              </div>
-
-              <div class="dest-toggle" role="radiogroup" aria-label="Picture destination">
-                <span class="dest-label">Send to</span>
-                <div class="seg-radio">
-                  <label><input type="radio" name="picDest" value="main" checked /> <span>Main page</span></label>
-                  <label><input type="radio" name="picDest" value="page" /> <span>Picture page</span></label>
-                </div>
-              </div>
-              <p id="picDestNote" class="muted small dest-note"></p>
-
-              <button id="imageSend" type="button" class="btn primary block device-action" disabled>Send &amp; show</button>
-              <div class="progress" id="imageProgressWrap" hidden>
-                <div class="progress-bar" id="imageProgress"></div>
-              </div>
-              <p id="imageStatus" class="statusline" role="status"></p>
-            </div>
+            <p id="picDestNote" class="hint dest-note"></p>
           </div>
 
-          <details id="storedPictures" class="disclosure" open>
-            <summary>Stored pictures</summary>
-            <p class="muted small">The keyboard holds up to 16 pictures, but Studio cannot see which one is on screen. Press <strong>Next</strong> while watching the keyboard, then use <strong>Delete shown</strong> when the picture you want to remove appears.</p>
+          <div id="imageDrop" class="dropzone">
+            <label class="btn">Choose an image
+              <input id="imageFile" type="file" accept="image/*" hidden />
+            </label>
+            <span class="hint">or drop one here</span>
+            <p id="imageName" class="hint"></p>
+          </div>
+
+          <div class="fields">
+            <label>Fit
+              <select id="imageFit">
+                <option value="cover" selected>Fill (crop the edges)</option>
+                <option value="contain">Fit inside (bars on the sides)</option>
+                <option value="stretch">Stretch</option>
+              </select>
+            </label>
+          </div>
+          <details class="disclosure adjust">
+            <summary>Adjust the image</summary>
+            <div class="fields">
+            <label class="slider"><span class="slider-head">Brightness <output id="imageBrightnessOut">100%</output></span>
+              <input id="imageBrightness" type="range" min="0" max="200" value="100" />
+            </label>
+            <label class="slider"><span class="slider-head">Contrast <output id="imageContrastOut">100%</output></span>
+              <input id="imageContrast" type="range" min="0" max="200" value="100" />
+            </label>
+            <label class="slider"><span class="slider-head">Saturation <output id="imageSaturationOut">100%</output></span>
+              <input id="imageSaturation" type="range" min="0" max="200" value="100" />
+            </label>
+            <label class="check"><input id="imageGray" type="checkbox" /> Grayscale</label>
+            <label class="check"><input id="imageDither" type="checkbox" /> Dither <span class="hint">smoother gradients on the small screen</span></label>
+            </div>
+          </details>
+
+          <div class="send-row">
+            <button id="imageSend" type="button" class="btn primary device-action" disabled>Send and show</button>
+            <p id="imagePreviewLabel" class="hint">Preview (96&times;64 main page)</p>
+          </div>
+          <div class="progress" id="imageProgressWrap" hidden><div class="progress-bar" id="imageProgress"></div></div>
+          <p id="imageStatus" class="statusline" role="status"></p>
+
+          <div class="preview-frame" data-screen data-screen-caption="Picture preview">
+            <img id="imagePreview" width="288" height="192" alt="Preview of the image as it will appear on the screen" />
+          </div>
+
+          <details id="storedPictures" class="disclosure">
+            <summary>Pictures stored on the keyboard</summary>
+            <p class="hint">The keyboard keeps up to 16. Studio can't see which one is showing: press Next while watching the keyboard, then Delete shown when the one you want gone appears.</p>
             <div class="row">
               <button id="picNext" type="button" class="btn device-action" disabled>Next</button>
               <button id="picDeleteShown" type="button" class="btn danger device-action" disabled>Delete shown</button>
-              <button id="picClearAll" type="button" class="btn danger device-action" disabled>Clear all</button>
+              <button id="picClearAll" type="button" class="btn danger device-action" disabled>Delete all</button>
             </div>
             <p id="storedPicturesStatus" class="statusline" role="status"></p>
           </details>
         </section>
 
         <!-- GIF -->
-        <section class="panel" id="panel-gif" role="tabpanel" data-panel="gif" hidden>
-          <div class="panel-head">
-            <h2>GIF</h2>
-            <p class="muted">Send an animated GIF to the LCD.</p>
-          </div>
-          <div class="guide">
-            <span class="db-label">Which page?</span>
-            <ul>
-              <li><strong>Main page</strong> &mdash; plays beside the clock on the home screen (96&times;64, up to 42 frames).</li>
-              <li><strong>GIF page</strong> &mdash; fills the GIF view (96&times;160, up to 160 frames).</li>
-              <li><strong>Startup</strong> &mdash; replaces the animation shown when the keyboard turns on.</li>
-            </ul>
-          </div>
+        <section class="panel" id="panel-gif" role="tabpanel" data-panel="gif" aria-labelledby="h-gif" hidden>
+          <h2 id="h-gif">GIF</h2>
+          <p class="lede">An animation beside the clock, on its own page, or at power-on.</p>
           <div class="slot-cards" id="cardsGif" hidden></div>
-          <div class="image-grid">
-            <div class="image-controls">
-              <div id="gifDrop" class="dropzone">
-                <p>Drop a GIF here, or</p>
-                <label class="btn">Choose GIF
-                  <input id="gifFile" type="file" accept="image/gif" hidden />
-                </label>
-                <p id="gifName" class="muted small"></p>
-              </div>
-              <p id="gifCount" class="muted"></p>
 
-              <label class="slider"><span class="slider-head">Playback speed (FPS) <output id="gifFpsOut">30</output></span>
-                <input id="gifFps" type="range" min="1" max="60" value="30" />
-              </label>
-
-              <label>Fit
-                <select id="gifFit">
-                  <option value="cover">Cover (fill, crop)</option>
-                  <option value="contain" selected>Contain (letterbox)</option>
-                  <option value="stretch">Stretch</option>
-                </select>
-              </label>
-
-              <label>If the GIF has too many frames
-                <select id="gifSample">
-                  <option value="whole" selected>Keep the whole animation (skip frames evenly)</option>
-                  <option value="first">Keep only the beginning</option>
-                </select>
-              </label>
+          <div class="dest-toggle" role="radiogroup" aria-label="GIF destination">
+            <div class="seg-radio">
+              <label><input type="radio" name="gifDest" value="main" checked /> <span>Beside the clock</span></label>
+              <label><input type="radio" name="gifDest" value="page" /> <span>GIF page</span></label>
+              <label><input type="radio" name="gifDest" value="startup" /> <span>Power-on</span></label>
             </div>
-
-            <div class="image-preview">
-              <p class="muted small">Preview at the selected playback speed</p>
-              <div class="preview-frame">
-                <canvas id="gifPreview" width="96" height="64" aria-label="GIF preview at selected FPS"></canvas>
-              </div>
-
-              <div class="dest-toggle" role="radiogroup" aria-label="GIF destination">
-                <span class="dest-label">Send to</span>
-                <div class="seg-radio">
-                  <label><input type="radio" name="gifDest" value="main" checked /> <span>Main page</span></label>
-                  <label><input type="radio" name="gifDest" value="page" /> <span>GIF page</span></label>
-                  <label><input type="radio" name="gifDest" value="startup" /> <span>Startup</span></label>
-                </div>
-              </div>
-              <p id="gifDestNote" class="muted small dest-note"></p>
-
-              <button id="gifSend" type="button" class="btn primary block device-action" disabled>Send &amp; show</button>
-              <div class="progress" id="gifProgressWrap" hidden>
-                <div class="progress-bar" id="gifProgress"></div>
-              </div>
-              <p id="gifStatus" class="statusline" role="status"></p>
-            </div>
+            <p id="gifDestNote" class="hint dest-note"></p>
           </div>
 
-          <div class="danger-zone">
-            <span class="danger-label">Danger</span>
-            <button id="clearGif" type="button" class="btn danger device-action" disabled>Clear stored GIF</button>
-            <span class="muted small">permanently erases the GIF saved on the keyboard</span>
+          <div id="gifDrop" class="dropzone">
+            <label class="btn">Choose a GIF
+              <input id="gifFile" type="file" accept="image/gif" hidden />
+            </label>
+            <span class="hint">or drop one here</span>
+            <p id="gifName" class="hint"></p>
           </div>
+          <p id="gifCount" class="hint"></p>
+
+          <div class="fields">
+            <label class="slider"><span class="slider-head">Speed <output id="gifFpsOut">30</output></span>
+              <input id="gifFps" type="range" min="1" max="60" value="30" />
+            </label>
+            <label>Fit
+              <select id="gifFit">
+                <option value="cover">Fill (crop the edges)</option>
+                <option value="contain" selected>Fit inside (bars on the sides)</option>
+                <option value="stretch">Stretch</option>
+              </select>
+            </label>
+            <label>If the GIF has too many frames
+              <select id="gifSample">
+                <option value="whole" selected>Keep the whole animation (skip frames evenly)</option>
+                <option value="first">Keep only the beginning</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="send-row">
+            <button id="gifSend" type="button" class="btn primary device-action" disabled>Send and show</button>
+          </div>
+          <div class="progress" id="gifProgressWrap" hidden><div class="progress-bar" id="gifProgress"></div></div>
+          <p id="gifStatus" class="statusline" role="status"></p>
+
+          <div class="preview-frame" data-screen data-screen-caption="GIF preview, at the chosen speed">
+            <canvas id="gifPreview" width="96" height="64" aria-label="GIF preview at the chosen speed"></canvas>
+          </div>
+
+          <details class="disclosure">
+            <summary>Delete the stored GIF</summary>
+            <div class="row">
+              <button id="clearGif" type="button" class="btn danger device-action" disabled>Delete stored GIF</button>
+              <span class="hint">Erases the GIF page's animation from the keyboard.</span>
+            </div>
+          </details>
         </section>
 
         <!-- SLIDESHOW -->
-        <section class="panel" id="panel-slideshow" role="tabpanel" data-panel="slideshow" hidden>
-          <div class="panel-head">
-            <h2>Slideshow</h2>
-            <p class="muted">Send up to 16 pictures to the keyboard, then cycle through them on the LCD.</p>
-          </div>
+        <section class="panel" id="panel-slideshow" role="tabpanel" data-panel="slideshow" aria-labelledby="h-slideshow" hidden>
+          <h2 id="h-slideshow">Slideshow</h2>
+          <p class="lede">Up to 16 pictures that take turns on the screen.</p>
           <div class="slot-cards" id="cardsSlideshow" hidden></div>
 
-          <div class="slide-grid">
-            <div class="slide-main">
-              <div id="slideDrop" class="dropzone dropzone-row">
-                <label class="btn">Choose files
-                  <input id="slideFile" type="file" accept="image/*" multiple hidden />
-                </label>
-                <span class="muted small">or drop images here &middot; <span id="slideCounter">0/16</span> pictures selected</span>
-              </div>
-              <div id="slideStrip" class="slide-strip"></div>
+          <div id="slideDrop" class="dropzone">
+            <label class="btn">Choose images
+              <input id="slideFile" type="file" accept="image/*" multiple hidden />
+            </label>
+            <span class="hint">or drop them here &middot; <span id="slideCounter">0/16</span> chosen</span>
+          </div>
+          <div id="slideStrip" class="slide-strip"></div>
 
-              <label>Fit
-                <select id="slideFit">
-                  <option value="cover" selected>Cover (fill, crop)</option>
-                  <option value="contain">Contain (letterbox)</option>
-                  <option value="stretch">Stretch</option>
-                </select>
-              </label>
-              <label class="slider"><span class="slider-head">Brightness <output id="slideBrightnessOut">100%</output></span>
-                <input id="slideBrightness" type="range" min="0" max="200" value="100" />
-              </label>
-              <label class="inline"><input id="slideGray" type="checkbox" /> Grayscale</label>
-              <label class="slider"><span class="slider-head">Interval <output id="slideIntervalOut">5s</output></span>
-                <input id="slideInterval" type="range" min="1" max="30" value="5" />
-              </label>
+          <div class="fields">
+            <label>Fit
+              <select id="slideFit">
+                <option value="cover" selected>Fill (crop the edges)</option>
+                <option value="contain">Fit inside (bars on the sides)</option>
+                <option value="stretch">Stretch</option>
+              </select>
+            </label>
+            <label class="slider"><span class="slider-head">Brightness <output id="slideBrightnessOut">100%</output></span>
+              <input id="slideBrightness" type="range" min="0" max="200" value="100" />
+            </label>
+            <label class="slider"><span class="slider-head">Each picture for <output id="slideIntervalOut">5s</output></span>
+              <input id="slideInterval" type="range" min="1" max="30" value="5" />
+            </label>
+            <label class="check"><input id="slideGray" type="checkbox" /> Grayscale</label>
+          </div>
 
-              <button id="slideSend" type="button" class="btn primary block device-action" disabled>Send slideshow</button>
-              <div class="row slide-transport">
-                <button id="slidePlay" type="button" class="btn" disabled>Play</button>
-                <button id="slideNext" type="button" class="btn device-action" disabled>Next</button>
-                <span id="slideCurrent" class="muted small">No slides</span>
-              </div>
-              <div class="progress" id="slideProgressWrap" hidden>
-                <div class="progress-bar" id="slideProgress"></div>
-              </div>
-              <p id="slideStatus" class="statusline" role="status"></p>
-            </div>
+          <div class="send-row">
+            <button id="slideSend" type="button" class="btn primary device-action" disabled>Send slideshow</button>
+            <button id="slidePlay" type="button" class="btn" disabled>Play</button>
+            <button id="slideNext" type="button" class="btn device-action" disabled>Next</button>
+            <span id="slideCurrent" class="hint">No slides</span>
+          </div>
+          <div class="progress" id="slideProgressWrap" hidden><div class="progress-bar" id="slideProgress"></div></div>
+          <p id="slideStatus" class="statusline" role="status"></p>
 
-            <div class="slide-side">
-              <figure class="image-preview slide-figure">
-                <img id="slidePreview" class="slide-preview" width="240" height="400" alt="Current slide preview" hidden />
-                <div id="slidePreviewEmpty" class="slide-preview slide-empty"><span class="muted small">No slides yet</span></div>
-                <figcaption class="muted small">Live preview &middot; 96&times;160</figcaption>
-              </figure>
-            </div>
+          <div class="slide-figure" data-screen data-screen-caption="Current slide">
+            <img id="slidePreview" class="slide-preview" width="240" height="400" alt="Current slide preview" hidden />
+            <div id="slidePreviewEmpty" class="slide-preview slide-empty"><span>No slides yet</span></div>
           </div>
         </section>
 
-        <!-- Now Playing -->
-        <section class="panel" id="panel-nowplaying" role="tabpanel" data-panel="nowplaying" hidden>
-          <div class="panel-head">
-            <h2>Now Playing</h2>
-            <p class="muted">Show the current Spotify track, artist, and cover art on the LCD. It updates while this tab is open. Only one app can control the keyboard at a time.</p>
+        <!-- NOW PLAYING -->
+        <section class="panel" id="panel-nowplaying" role="tabpanel" data-panel="nowplaying" aria-labelledby="h-np" hidden>
+          <h2 id="h-np">Now Playing</h2>
+          <p class="lede">The current Spotify track and cover on the screen, updated while this tab is open.</p>
+
+          <div class="np-track">
+            <img id="npArtThumb" class="np-art" width="96" height="96" alt="Cover of the current track" hidden />
+            <div class="np-meta">
+              <p id="npTrackTitle" class="np-title">&mdash;</p>
+              <p id="npTrackArtist" class="hint">Nothing playing</p>
+            </div>
+          </div>
+          <div class="progress" id="npProgressWrap" hidden><div class="progress-bar" id="npProgress"></div></div>
+          <p id="npStatus" class="statusline" role="status"></p>
+
+          <div class="np-figure" data-screen data-screen-caption="Track card">
+            <canvas id="npPreview" width="96" height="160" class="wx-preview" aria-label="Now Playing card preview"></canvas>
           </div>
 
-          <div class="image-grid">
-            <div class="image-controls np-auth-card">
-              <div class="np-auth">
-                <span class="db-label">Spotify setup</span>
-                <button id="npConnectSpotify" type="button" class="btn">Connect Spotify</button>
-                <p id="npAuthStatus" class="statusline" role="status">Not connected to Spotify.</p>
-                <p class="muted small">Paste this URL into Spotify Developer Dashboard &gt; Redirect URIs:</p>
-                <code id="npRedirectUri" class="np-redirect small"></code>
-                <p class="muted small">It must match exactly. Spotify accepts HTTPS addresses or a 127.0.0.1 local address.</p>
-                <p><button id="npForgetSpotify" type="button" class="btn small" hidden>Forget Spotify</button></p>
-              </div>
+          <div class="np-auth">
+            <h3>Spotify</h3>
+            <div class="row">
+              <button id="npConnectSpotify" type="button" class="btn">Connect Spotify</button>
+              <button id="npForgetSpotify" type="button" class="btn" hidden>Forget Spotify</button>
             </div>
-
-            <div class="image-preview np-current-card">
-              <span class="db-label">LCD card</span>
-              <p class="muted small">Current track</p>
-              <div class="np-track">
-                <img id="npArtThumb" class="np-art" width="96" height="96" alt="Album art of the current track" hidden />
-                <div class="np-meta">
-                  <p id="npTrackTitle" class="np-title">—</p>
-                  <p id="npTrackArtist" class="muted small">Nothing playing</p>
-                </div>
-              </div>
-
-              <div class="progress" id="npProgressWrap" hidden>
-                <div class="progress-bar" id="npProgress"></div>
-              </div>
-              <p id="npStatus" class="statusline" role="status"></p>
-            </div>
+            <p id="npAuthStatus" class="statusline" role="status">Not connected to Spotify.</p>
+            <p class="hint">In the Spotify Developer Dashboard, add this exact address under Redirect URIs:</p>
+            <code id="npRedirectUri" class="np-redirect"></code>
           </div>
         </section>
 
-        <section class="panel" id="panel-weather" role="tabpanel" data-panel="weather" hidden>
-          <div class="panel-head">
-            <h2>Weather</h2>
-            <p class="muted">Show current conditions and today's high and low from Open-Meteo. Set a location to start. Weather stays active while this tab is open, replaces Now Playing, and refreshes every 10 minutes.</p>
+        <!-- WEATHER -->
+        <section class="panel" id="panel-weather" role="tabpanel" data-panel="weather" aria-labelledby="h-wx" hidden>
+          <h2 id="h-wx">Weather</h2>
+          <p class="lede">Current conditions with today's high and low, refreshed every 10 minutes while this tab is open.</p>
+
+          <div class="fields">
+            <label class="wx-field">Location
+              <span class="wx-search">
+                <input id="wxPlace" type="text" placeholder="City, region or country" autocomplete="off" />
+                <button id="wxSetLocation" type="button" class="btn">Set</button>
+              </span>
+            </label>
+            <p id="wxResolved" class="hint">Showing weather for the saved location.</p>
+            <label class="check"><input id="wxUnits" type="checkbox" /> Celsius</label>
           </div>
+          <p id="wxStatus" class="statusline" role="status"></p>
 
-          <div class="image-grid wx-grid">
-            <div class="image-controls wx-controls">
-              <label class="wx-field">Location
-                <span class="wx-search">
-                  <input id="wxPlace" type="text" placeholder="City, state, or country" autocomplete="off" />
-                  <button id="wxSetLocation" type="button" class="btn">Set</button>
-                </span>
-              </label>
-              <p id="wxResolved" class="muted small">Showing weather for the saved location.</p>
-
-              <label class="inline wx-units">
-                <input id="wxUnits" type="checkbox" />
-                Show °C (off = °F)
-              </label>
-
-              <p id="wxStatus" class="statusline" role="status"></p>
-            </div>
-
-            <figure class="image-preview wx-figure">
-              <canvas id="wxPreview" width="96" height="160" class="wx-preview" aria-label="Weather card preview"></canvas>
-              <figcaption class="muted small">Live preview &middot; 96&times;160</figcaption>
-            </figure>
+          <div class="wx-figure" data-screen data-screen-caption="Weather card">
+            <canvas id="wxPreview" width="96" height="160" class="wx-preview" aria-label="Weather card preview"></canvas>
           </div>
         </section>
-
       </main>
+
+      <details id="recentsDrawer" class="recents-drawer disclosure">
+        <summary>Sent recently <span id="recentsCount" class="log-count">0</span></summary>
+        <p class="hint">What Studio sent, remembered in this browser. Click one to load or send it again; pin the ones to keep.</p>
+        <div id="recentsGallery" class="recents-gallery" aria-live="polite"></div>
+      </details>
+
+      <details id="deviceLog" class="device-log disclosure">
+        <summary>Activity log <span id="logCount" class="log-count">0</span></summary>
+        <div class="log-toolbar">
+          <span class="hint">Every command sent to the keyboard.</span>
+          <button id="logClear" type="button" class="btn small">Clear</button>
+        </div>
+        <ol id="logList" class="log-list" aria-live="polite"></ol>
+      </details>
     </div>
 
-    <!-- Recents — Studio's library of past pushes (client-side memory, not a device read).
-         Click a thumb to load it into its tab or re-push; pin to keep it past the cap. -->
-    <details id="recentsDrawer" class="recents-drawer disclosure">
-      <summary>Recents <span id="recentsCount" class="log-count">0</span></summary>
-      <div class="recents-toolbar">
-        <span class="muted small">Things Studio last sent, not a read of the keyboard. Click one to load or send it again. Pin items you want to keep when the list fills.</span>
-      </div>
-      <div id="recentsGallery" class="recents-gallery" aria-live="polite"></div>
-    </details>
+    <!-- ============================ LIGHTING ============================ -->
+    <div class="section" id="section-lighting" role="tabpanel" data-section-panel="lighting" hidden>
+      <nav class="ltabs" role="tablist" aria-label="Lighting">
+        <button class="ltab" role="tab" data-ltab="keys" aria-selected="true" aria-controls="lpanel-keys">Effects</button>
+        <button class="ltab" role="tab" data-ltab="animate" aria-selected="false" aria-controls="lpanel-animate">Animations</button>
+        <button class="ltab" role="tab" data-ltab="music" aria-selected="false" aria-controls="lpanel-music">Music</button>
+      </nav>
 
-    <!-- Device log — collapsed by default, logs every command sent -->
-    <details id="deviceLog" class="device-log disclosure">
-      <summary>Device log <span id="logCount" class="log-count">0</span></summary>
-      <div class="log-toolbar">
-        <span class="muted small">Every command Studio sends. The keyboard does not return confirmations for these commands.</span>
-        <button id="logClear" type="button" class="btn small">Clear log</button>
-      </div>
-      <ol id="logList" class="log-list" aria-live="polite"></ol>
-    </details>
-  </div>
+      <div id="panel-lighting" class="lighting-panel">
+        <!-- Effects stored on the keyboard -->
+        <section class="lpanel" id="lpanel-keys" role="tabpanel" data-lpanel="keys" aria-labelledby="h-fx">
+          <h2 id="h-fx">Effects</h2>
+          <p class="lede">Built into the keyboard: they keep running after you close Studio.</p>
 
-  <!-- ============================ KEYMAP ============================ -->
-  <div class="section" id="section-keymap" role="tabpanel" data-section-panel="keymap" hidden>
-    <section class="panel keymap-panel">
-      <div class="panel-head">
-        <h2>Keymap</h2>
-        <p class="muted">Click a key to change what it does. This starts with the AL80 factory layout, so you can edit or export it offline. Connect and choose <em>Read from keyboard</em> to load your current layout.</p>
-      </div>
+          <div class="fields">
+            <label>Effect
+              <select id="lightEffect" class="device-action" disabled></select>
+            </label>
+            <label class="slider"><span class="slider-head">Brightness <output id="lightBrightnessOut">200</output></span>
+              <input id="lightBrightness" type="range" min="0" max="255" value="200" class="device-action" disabled />
+            </label>
+            <label class="slider"><span class="slider-head">Speed <output id="lightSpeedOut">128</output></span>
+              <input id="lightSpeed" type="range" min="0" max="255" value="128" class="device-action" disabled />
+            </label>
+            <label class="color-field">Colour
+              <input id="lightColor" type="color" value="#47e6d8" class="device-action" disabled />
+              <span class="hint">for single-colour and reactive effects</span>
+            </label>
+          </div>
+          <p id="lightStatus" class="statusline" role="status"></p>
 
-      <div class="keymap-workbench">
-        <div class="keymap-main">
-          <div class="row keymap-toolbar">
-            <div class="toolbar-group">
-              <span class="db-label">Layer</span>
-              <div class="layer-select" id="layerSelect" role="tablist" aria-label="Layer"></div>
+          <details id="effectCustomize" class="effect-customize disclosure">
+            <summary>Choose which effects appear in the list <span id="effectCount" class="log-count"></span></summary>
+            <div class="ec-toolbar">
+              <span class="ec-presets">
+                <button id="effectsAll" type="button" class="btn small">All</button>
+                <button id="effectsRecommended" type="button" class="btn small">Recommended</button>
+              </span>
             </div>
-            <div class="toolbar-group toolbar-actions">
-              <button id="keymapRead" type="button" class="btn device-action" disabled title="Read the current keymap from the keyboard">Read from keyboard</button>
-              <button id="keymapWrite" type="button" class="btn device-action" disabled title="Write the keymap shown here to the keyboard (only keys that differ)">Write to keyboard</button>
-              <label class="btn">Import JSON
-                <input id="keymapImport" type="file" accept="application/json,.json" hidden />
+            <div id="effectToggles" class="effect-toggles"></div>
+          </details>
+
+          <h3>Side light bar</h3>
+          <div class="fields">
+            <label class="check"><input id="barIndependent" type="checkbox" class="device-action" checked disabled /> Its own colour and brightness <span class="hint">off = match the keys</span></label>
+            <label class="color-field">Colour
+              <input id="barColor" type="color" value="#1fe0d4" class="device-action" disabled />
+            </label>
+            <label class="slider"><span class="slider-head">Brightness <output id="barBrightnessOut">255</output></span>
+              <input id="barBrightness" type="range" min="0" max="255" value="255" class="device-action" disabled />
+            </label>
+          </div>
+          <p id="barStatus" class="statusline" role="status"></p>
+        </section>
+
+        <!-- Browser-driven animations -->
+        <section class="lpanel" id="lpanel-animate" role="tabpanel" data-lpanel="animate" aria-labelledby="h-anim" hidden>
+          <h2 id="h-anim">Animations</h2>
+          <p class="lede">Run from this page while it's open. One at a time.</p>
+
+          <div class="fx-list">
+            <div class="fx-mode">
+              <strong>Strobe</strong>
+              <label class="inline">A <input id="strobeColorA" type="color" value="#ff0000" class="device-action" disabled /></label>
+              <label class="inline">B <input id="strobeColorB" type="color" value="#0000ff" class="device-action" disabled /></label>
+              <label class="inline fx-range">Each colour <output id="strobeSpeedOut">120</output> ms
+                <input id="strobeSpeed" type="range" min="40" max="500" value="120" class="device-action" disabled />
               </label>
-              <button id="keymapExport" type="button" class="btn">Export JSON</button>
+              <span class="fx-actions">
+                <button id="strobeStart" type="button" class="btn primary small device-action" disabled>Start</button>
+                <button id="strobeStop" type="button" class="btn small device-action" disabled>Stop</button>
+              </span>
+            </div>
+            <div class="fx-mode">
+              <strong>Rainbow</strong>
+              <span class="hint">around the colour wheel</span>
+              <label class="inline fx-range">Step <output id="cycleSpeedOut">30</output> ms
+                <input id="cycleSpeed" type="range" min="10" max="200" value="30" class="device-action" disabled />
+              </label>
+              <span class="fx-actions">
+                <button id="cycleStart" type="button" class="btn primary small device-action" disabled>Start</button>
+                <button id="cycleStop" type="button" class="btn small device-action" disabled>Stop</button>
+              </span>
+            </div>
+            <div class="fx-mode">
+              <strong>Breathe</strong>
+              <label class="inline">A <input id="breatheColorA" type="color" value="#ff2d95" class="device-action" disabled /></label>
+              <label class="inline">B <input id="breatheColorB" type="color" value="#2d9dff" class="device-action" disabled /></label>
+              <label class="inline fx-range">Step <output id="breatheSpeedOut">40</output> ms
+                <input id="breatheSpeed" type="range" min="10" max="200" value="40" class="device-action" disabled />
+              </label>
+              <span class="fx-actions">
+                <button id="breatheStart" type="button" class="btn primary small device-action" disabled>Start</button>
+                <button id="breatheStop" type="button" class="btn small device-action" disabled>Stop</button>
+              </span>
             </div>
           </div>
-          <span id="keymapStatus" class="statusline" role="status"></span>
+          <p id="fxStatus" class="statusline" role="status"></p>
 
-          <div id="keyGrid" class="key-grid" role="group" aria-label="Key layout"></div>
+          <h3>Your palettes</h3>
+          <p class="hint">Two to six colours to loop through. Saved in this browser.</p>
+          <div class="palette-editor">
+            <div class="row">
+              <div id="paletteStops" class="palette-stops" aria-label="Palette colours"></div>
+              <button id="paletteAddStop" type="button" class="btn small device-action" disabled>Add colour</button>
+            </div>
+            <div class="row">
+              <label>Style
+                <select id="paletteMode" class="device-action" disabled>
+                  <option value="cycle" selected>Blend in a loop</option>
+                  <option value="breathe">Breathe at each colour</option>
+                  <option value="strobe">Switch instantly</option>
+                </select>
+              </label>
+              <label class="slider"><span class="slider-head">Speed <output id="paletteSpeedOut">40</output></span>
+                <input id="paletteSpeed" type="range" min="10" max="300" value="40" class="device-action" disabled />
+              </label>
+              <span class="fx-actions">
+                <button id="paletteStart" type="button" class="btn primary small device-action" disabled>Start</button>
+                <button id="paletteStop" type="button" class="btn small device-action" disabled>Stop</button>
+              </span>
+            </div>
+            <div class="row palette-presets">
+              <label>Saved
+                <select id="palettePresetSelect"></select>
+              </label>
+              <button id="palettePresetDelete" type="button" class="btn small">Delete</button>
+              <input id="palettePresetName" type="text" class="preset-name-input" placeholder="Name" maxlength="32" aria-label="Palette name" />
+              <button id="palettePresetSave" type="button" class="btn small">Save</button>
+            </div>
+            <p id="paletteStatus" class="statusline" role="status"></p>
+          </div>
+        </section>
+
+        <!-- Music-reactive -->
+        <section class="lpanel" id="lpanel-music" role="tabpanel" data-lpanel="music" aria-labelledby="h-music" hidden>
+          <h2 id="h-music">Music</h2>
+          <p class="lede">The lights follow audio you share from this browser. Nothing is recorded.</p>
+
+          <div class="fx-mode music-mode">
+            <div class="music-actions">
+              <button id="musicStart" type="button" class="btn primary device-action" disabled>Start</button>
+              <button id="musicStop" type="button" class="btn device-action" disabled>Stop</button>
+            </div>
+            <p class="hint music-setup">Start opens the share picker: choose a tab that's playing music, or the entire screen with <strong>Share system audio</strong> ticked.</p>
+            <div class="fields">
+              <label class="music-control music-style-picker">Style
+                <select id="musicMode" class="device-action" disabled>
+                  <option value="breathe">Breathe (bass, mids, treble)</option>
+                  <option value="zones">Zones (bass, mids, treble)</option>
+                  <option value="pulse">Pulse on the beat</option>
+                  <option value="follow">Follow the frequencies</option>
+                  <option value="picked">One colour</option>
+                </select>
+              </label>
+              <p id="musicStyleNote" class="hint music-style-note"></p>
+              <label class="music-control color-field">Colour <input id="musicColor" type="color" value="#ff2d95" class="device-action" disabled /></label>
+              <label class="music-control music-range slider"><span class="slider-head">Brightness <output id="musicCapOut">255</output></span>
+                <input id="musicCap" type="range" min="0" max="255" value="255" class="device-action" disabled />
+              </label>
+              <div class="music-output">
+                <span id="musicLevelLabel">Audio in <output id="musicLevelOut">--</output></span>
+                <meter id="musicLevel" min="0" max="100" value="0" aria-labelledby="musicLevelLabel"></meter>
+              </div>
+            </div>
+            <details class="music-tune disclosure">
+              <summary>Fine-tune the response</summary>
+              <div class="fields">
+                <label class="music-control music-range slider"><span class="slider-head">Hold after a beat <output id="musicDecayOut">60%</output></span>
+                  <input id="musicDecay" type="range" min="0" max="100" value="60" class="device-action" disabled />
+                  <span class="music-control-note hint">Higher keeps the light up longer between beats.</span>
+                </label>
+                <label class="music-control music-range slider"><span class="slider-head">Ignore quiet audio <output id="musicThresholdOut">Normal (6%)</output></span>
+                  <input id="musicThreshold" type="range" min="0" max="40" value="6" class="device-action" disabled />
+                  <span class="music-control-note hint">Higher filters out background noise.</span>
+                </label>
+              </div>
+            </details>
+            <p id="musicStatus" class="statusline" role="status"></p>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- ============================ KEYS ============================ -->
+    <div class="section" id="section-keymap" role="tabpanel" data-section-panel="keymap" hidden>
+      <section class="keymap-panel" aria-labelledby="h-keys">
+        <div class="keymap-head">
+          <div>
+            <h2 id="h-keys">Keys</h2>
+            <p class="lede">Click a key to change it. Read your layout from the keyboard, or import one, then write it back.</p>
+          </div>
+          <div class="toolbar-actions">
+            <button id="keymapRead" type="button" class="btn device-action" disabled title="Load the layout that's on the keyboard">Read from keyboard</button>
+            <button id="keymapWrite" type="button" class="btn primary device-action" disabled title="Put the layout shown here on the keyboard (only keys that differ)">Write to keyboard</button>
+            <label class="btn">Import
+              <input id="keymapImport" type="file" accept="application/json,.json" hidden />
+            </label>
+            <button id="keymapExport" type="button" class="btn">Export</button>
+          </div>
         </div>
 
-        <aside class="keymap-rail" aria-label="Keymap device tools">
-          <div class="tool-card">
-            <h3>Knob actions</h3>
+        <div class="layer-bar">
+          <span class="layer-label">Layer</span>
+          <div class="layer-select" id="layerSelect" role="tablist" aria-label="Layer"></div>
+          <span id="keymapStatus" class="statusline" role="status"></span>
+        </div>
+
+        <div id="keyGrid" class="key-grid" role="group" aria-label="Key layout"></div>
+
+        <div class="keymap-tools">
+          <section class="tool">
+            <h3>Knob</h3>
             <div class="encoder-widget">
               <div class="enc-key">
                 <span class="enc-cap">Turn left</span>
-                <button id="encCcw" type="button" class="key enc-btn" title="Set the counter-clockwise action">&mdash;</button>
+                <button id="encCcw" type="button" class="key enc-btn" title="Set what turning left does">&mdash;</button>
               </div>
-              <div class="enc-dial" aria-hidden="true">&#9673;</div>
+              <div class="enc-dial" aria-hidden="true"></div>
               <div class="enc-key">
                 <span class="enc-cap">Turn right</span>
-                <button id="encCw" type="button" class="key enc-btn" title="Set the clockwise action">&mdash;</button>
+                <button id="encCw" type="button" class="key enc-btn" title="Set what turning right does">&mdash;</button>
               </div>
             </div>
-          </div>
+          </section>
 
-          <div class="tool-card">
+          <section class="tool">
             <h3>Key tester</h3>
-            <p class="muted small">Press keys to see them light up here.</p>
-            <div class="row">
-              <button id="testerToggle" type="button" class="btn device-action" disabled title="Poll the switch matrix and light up pressed keys">Start key tester</button>
-              <span id="testerStatus" class="muted small" role="status"></span>
-            </div>
-          </div>
+            <button id="testerToggle" type="button" class="btn device-action" disabled title="Light up keys on screen as you press them">Start key tester</button>
+            <p id="testerStatus" class="hint" role="status"></p>
+          </section>
 
-          <div class="tool-card">
-            <h3>Device</h3>
+          <section class="tool">
+            <h3>Keyboard</h3>
             <div class="row">
-              <button id="fwRead" type="button" class="btn device-action" disabled title="Read the VIA firmware version from the keyboard">Check firmware version</button>
-              <span id="fwVersion" class="muted small"></span>
-              <button id="identifyBtn" type="button" class="btn device-action" disabled title="Flash the keyboard's lights to identify which board this is">Flash keyboard lights</button>
-              <button id="keymapResetBtn" type="button" class="btn danger device-action" disabled title="Restore the factory keymap on the device (recoverable — re-import your layout to undo)">Restore factory keymap</button>
-              <span id="deviceStatus" class="muted small" role="status"></span>
+              <button id="fwRead" type="button" class="btn device-action" disabled title="Find out which firmware the keyboard runs">Check firmware</button>
+              <button id="identifyBtn" type="button" class="btn device-action" disabled title="Flash the keyboard's lights">Flash lights</button>
             </div>
-          </div>
-        </aside>
-      </div>
-    </section>
-
-    <!-- Keycode picker: opened when a key or the encoder is clicked -->
-    <div id="keycodePicker" class="picker-overlay" hidden>
-      <div class="picker-box" role="dialog" aria-label="Choose a keycode" aria-modal="true">
-        <div class="picker-head">
-          <span>Set <code id="pickerTarget">&mdash;</code></span>
-          <button id="pickerClose" type="button" class="btn small">Close</button>
+            <p id="fwVersion" class="hint"></p>
+            <button id="keymapResetBtn" type="button" class="btn danger device-action" disabled title="Put the factory layout back on the keyboard">Restore factory layout</button>
+            <p id="deviceStatus" class="hint" role="status"></p>
+          </section>
         </div>
-        <input id="pickerSearch" type="search" class="picker-search" placeholder="Filter keycodes&hellip;" />
-        <div id="pickerBody" class="picker-body"></div>
-        <div class="picker-foot">
-          <label class="picker-custom">Custom keycode
-            <input id="pickerCustom" type="text" placeholder="e.g. KC_A, MO(1), LGUI(KC_L)" />
-          </label>
-          <button id="pickerApply" type="button" class="btn small primary">Apply</button>
+      </section>
+
+      <!-- Keycode picker: opened when a key or the knob is clicked -->
+      <div id="keycodePicker" class="picker-overlay" hidden>
+        <div class="picker-box" role="dialog" aria-label="Choose what the key does" aria-modal="true">
+          <div class="picker-head">
+            <span>Set <code id="pickerTarget">&mdash;</code></span>
+            <button id="pickerClose" type="button" class="btn small">Close</button>
+          </div>
+          <input id="pickerSearch" type="search" class="picker-search" placeholder="Search keys" aria-label="Search keys" />
+          <div id="pickerBody" class="picker-body"></div>
+          <div class="picker-foot">
+            <label class="picker-custom">Or type a keycode
+              <input id="pickerCustom" type="text" placeholder="KC_A, MO(1), LGUI(KC_L)" />
+            </label>
+            <button id="pickerApply" type="button" class="btn small primary">Apply</button>
+          </div>
         </div>
       </div>
     </div>
   </div>
-
-  <!-- ============================ LIGHTING ============================ -->
-  <div class="section" id="section-lighting" role="tabpanel" data-section-panel="lighting" hidden>
-    <section class="panel lighting-panel" id="panel-lighting" role="tabpanel">
-      <div class="panel-head">
-        <h2>Lighting</h2>
-        <p class="muted">Choose a lighting mode based on the colors and behavior you want.</p>
-      </div>
-      <div class="guide">
-        <span class="db-label">Which one?</span>
-        <ul>
-          <li><strong>Built-in</strong> &mdash; keyboard effects that keep running after you close the browser.</li>
-          <li><strong>Software</strong> &mdash; browser-run strobe, color cycle, breathing, and music response.</li>
-          <li><strong>Palettes</strong> &mdash; make a sequence of 2&ndash;6 colors and save it in this browser.</li>
-        </ul>
-      </div>
-
-      <div class="lighting-grid">
-      <section class="tool-card lighting-card">
-      <h3>Built-in effects</h3>
-      <p class="muted small">Effects stored on the keyboard. They keep running after you close this. Single-color and reactive effects use the color below; rainbow effects choose their own colors.</p>
-
-      <div class="row">
-        <label>Effect
-          <!-- Options are generated from the effect catalog (src/effects.js) at runtime, filtered
-               to the user's enabled set. Curate the list in "Customize effects" below. -->
-          <select id="lightEffect" class="device-action" disabled></select>
-        </label>
-      </div>
-
-      <details id="effectCustomize" class="effect-customize disclosure">
-        <summary>Customize effects <span id="effectCount" class="log-count"></span></summary>
-        <div class="ec-toolbar">
-          <span class="muted small">Choose which effects appear in the list above. This only changes the list, not what the keyboard supports.</span>
-          <span class="ec-presets">
-            <button id="effectsAll" type="button" class="btn small">All</button>
-            <button id="effectsRecommended" type="button" class="btn small">Recommended</button>
-          </span>
-        </div>
-        <div id="effectToggles" class="effect-toggles"></div>
-      </details>
-
-      <div class="row">
-        <label class="slider"><span class="slider-head">Brightness <output id="lightBrightnessOut">200</output></span>
-          <input id="lightBrightness" type="range" min="0" max="255" value="200" class="device-action" disabled />
-        </label>
-        <label class="slider"><span class="slider-head">Effect Speed <output id="lightSpeedOut">128</output></span>
-          <input id="lightSpeed" type="range" min="0" max="255" value="128" class="device-action" disabled />
-        </label>
-      </div>
-
-      <div class="row">
-        <label>Color
-          <input id="lightColor" type="color" value="#5b9dff" class="device-action" disabled />
-        </label>
-        <span class="muted small">Sets the color for single-color and reactive effects. Rainbow and color-cycle effects ignore it.</span>
-      </div>
-
-      <p id="lightStatus" class="statusline" role="status"></p>
-      </section>
-
-      <section class="tool-card lighting-card">
-      <h3>Side LED bar</h3>
-      <p class="muted small">The three lights on the side of the keyboard. Give them their own color and brightness, or let them match the keys. Changes stay on the keyboard.</p>
-
-      <div class="row">
-        <label>
-          <input id="barIndependent" type="checkbox" class="device-action" checked disabled />
-          Use a separate color and brightness
-        </label>
-      </div>
-
-      <div class="row">
-        <label>Color
-          <input id="barColor" type="color" value="#1fe0d4" class="device-action" disabled />
-        </label>
-        <label class="slider"><span class="slider-head">Brightness <output id="barBrightnessOut">255</output></span>
-          <input id="barBrightness" type="range" min="0" max="255" value="255" class="device-action" disabled />
-        </label>
-      </div>
-
-      <p id="barStatus" class="statusline" role="status"></p>
-      </section>
-      </div>
-
-      <section class="tool-card lighting-card lighting-card-wide">
-      <h3>Software effects</h3>
-      <p class="muted small">These animate the whole keyboard from this browser. They stop when you press Stop, leave this tab, or disconnect. Only one can run at a time.</p>
-
-      <div class="fx-mode">
-        <div class="row">
-          <strong>Strobe</strong>
-          <label class="inline">A <input id="strobeColorA" type="color" value="#ff0000" class="device-action" disabled /></label>
-          <label class="inline">B <input id="strobeColorB" type="color" value="#0000ff" class="device-action" disabled /></label>
-          <label class="inline">Time per color (ms) <output id="strobeSpeedOut">120</output>
-            <input id="strobeSpeed" type="range" min="40" max="500" value="120" class="device-action" disabled />
-          </label>
-          <button id="strobeStart" type="button" class="btn primary small device-action" disabled>Start</button>
-          <button id="strobeStop" type="button" class="btn small device-action" disabled>Stop</button>
-        </div>
-      </div>
-
-      <div class="fx-mode">
-        <div class="row">
-          <strong>Cycle</strong>
-          <span class="muted small">sweeps through the color wheel</span>
-          <label class="inline">Time per color step (ms) <output id="cycleSpeedOut">30</output>
-            <input id="cycleSpeed" type="range" min="10" max="200" value="30" class="device-action" disabled />
-          </label>
-          <button id="cycleStart" type="button" class="btn primary small device-action" disabled>Start</button>
-          <button id="cycleStop" type="button" class="btn small device-action" disabled>Stop</button>
-        </div>
-      </div>
-
-      <div class="fx-mode">
-        <div class="row">
-          <strong>Breathe</strong>
-          <label class="inline">A <input id="breatheColorA" type="color" value="#ff2d95" class="device-action" disabled /></label>
-          <label class="inline">B <input id="breatheColorB" type="color" value="#2d9dff" class="device-action" disabled /></label>
-          <label class="inline">Time per blend step (ms) <output id="breatheSpeedOut">40</output>
-            <input id="breatheSpeed" type="range" min="10" max="200" value="40" class="device-action" disabled />
-          </label>
-          <button id="breatheStart" type="button" class="btn primary small device-action" disabled>Start</button>
-          <button id="breatheStop" type="button" class="btn small device-action" disabled>Stop</button>
-        </div>
-      </div>
-
-      <p id="fxStatus" class="statusline" role="status"></p>
-
-      <div class="fx-mode music-mode">
-        <div class="music-head">
-          <div class="music-title">
-            <strong>Music</strong>
-            <span class="muted small">reacts to shared audio</span>
-          </div>
-          <div class="music-actions">
-            <button id="musicStart" type="button" class="btn primary device-action" disabled>Start</button>
-            <button id="musicStop" type="button" class="btn device-action" disabled>Stop</button>
-          </div>
-        </div>
-        <div class="music-style-row">
-          <label class="music-control music-style-picker">Style
-            <select id="musicMode" class="device-action" disabled>
-              <option value="breathe">Breathe (bass / mids / treble)</option>
-              <option value="zones">Zones (bass / mids / treble)</option>
-              <option value="pulse">Pulse (accent on beats)</option>
-              <option value="follow">Follow (frequency colors)</option>
-              <option value="picked">Picked color (always)</option>
-            </select>
-          </label>
-          <p id="musicStyleNote" class="music-style-note"></p>
-        </div>
-        <div class="music-output-row">
-          <label class="music-control">Accent color <input id="musicColor" type="color" value="#ff2d95" class="device-action" disabled /></label>
-          <label class="music-control music-range">Brightness <output id="musicCapOut">255</output>
-            <input id="musicCap" type="range" min="0" max="255" value="255" class="device-action" disabled />
-          </label>
-          <div class="music-output">
-            <span id="musicLevelLabel">Audio in <output id="musicLevelOut">--</output></span>
-            <meter id="musicLevel" min="0" max="100" value="0" aria-labelledby="musicLevelLabel"></meter>
-          </div>
-        </div>
-        <details class="music-tune disclosure" open>
-          <summary><strong>Response tuning</strong><span class="muted small">hold and noise filtering</span></summary>
-          <div class="music-tune-grid">
-            <label class="music-control music-range">Hold after beat <output id="musicDecayOut">60%</output>
-              <input id="musicDecay" type="range" min="0" max="100" value="60" class="device-action" disabled />
-              <span class="music-control-note">Higher keeps the light bright longer between beats.</span>
-            </label>
-            <label class="music-control music-range">Ignore quiet audio <output id="musicThresholdOut">Normal (6%)</output>
-              <input id="musicThreshold" type="range" min="0" max="40" value="6" class="device-action" disabled />
-              <span class="music-control-note">Higher filters more background noise and softer detail.</span>
-            </label>
-          </div>
-        </details>
-        <p class="muted small music-setup">Start opens the share picker. Choose a music tab, or choose <strong>Entire screen</strong> and tick <strong>Share system audio</strong>. Nothing is recorded; shared audio only controls the lights. Chrome or Edge on Windows. Stops on Stop, when you leave this tab, on disconnect, or when sharing ends.</p>
-        <p id="musicStatus" class="statusline" role="status"></p>
-      </div>
-
-      </section>
-
-      <section class="tool-card lighting-card lighting-card-wide">
-      <h3>Palettes</h3>
-      <p class="muted small">Create a sequence of colors, then animate the whole keyboard through it. Saved presets stay in this browser. The animation stops on Stop, when you leave this tab, or on disconnect.</p>
-
-      <div class="palette-editor">
-        <div class="row">
-          <span class="db-label">Palette colors</span>
-          <div id="paletteStops" class="palette-stops" aria-label="Palette color stops"></div>
-          <button id="paletteAddStop" type="button" class="btn small device-action" disabled>+ Add color</button>
-          <span class="muted small">2&ndash;6 colors</span>
-        </div>
-
-        <div class="row">
-          <label>Mode
-            <select id="paletteMode" class="device-action" disabled>
-              <option value="cycle" selected>Cycle (smooth loop)</option>
-              <option value="breathe">Breathe (ease at each color)</option>
-              <option value="strobe">Strobe (switch colors instantly)</option>
-            </select>
-          </label>
-          <label class="slider"><span class="slider-head">Speed <output id="paletteSpeedOut">40</output></span>
-            <input id="paletteSpeed" type="range" min="10" max="300" value="40" class="device-action" disabled />
-          </label>
-          <button id="paletteStart" type="button" class="btn primary small device-action" disabled>Start</button>
-          <button id="paletteStop" type="button" class="btn small device-action" disabled>Stop</button>
-        </div>
-
-        <div class="row palette-presets">
-          <label>Preset
-            <select id="palettePresetSelect"></select>
-          </label>
-          <button id="palettePresetDelete" type="button" class="btn small">Delete</button>
-          <input id="palettePresetName" type="text" class="preset-name-input" placeholder="Preset name" maxlength="32" />
-          <button id="palettePresetSave" type="button" class="btn small">Save</button>
-        </div>
-
-        <p id="paletteStatus" class="statusline" role="status"></p>
-      </div>
-      </section>
-    </section>
-  </div>
-
-  <footer class="app-footer">
-    <span class="muted small">AL80 Studio &middot; drives the LCD over WebHID</span>
-    <nav class="footer-links">
-      <a class="footer-link" href="wiki/" target="_blank" rel="noopener">Wiki &amp; docs</a>
-      <a class="footer-link" href="wiki/how-to/now-playing/" target="_blank" rel="noopener">Now Playing</a>
-    </nav>
-  </footer>
 </div>
 
 <script type="module" src="src/ui.js"></script>
