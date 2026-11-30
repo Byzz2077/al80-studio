@@ -103,6 +103,46 @@ export function capRecents(list, cap = RECENTS_CAP) {
   return { kept, evicted };
 }
 
+// ---- the picture page's stored pictures ------------------------------------------
+// The picture page keeps up to 16 pictures; each picture-page send adds one, the slideshow clears
+// them and adds its slides, and "Delete all" empties them. The screen can't be read back, so this
+// is Studio's record of what it put there. "Delete shown" removes a picture Studio can't identify,
+// so the record is kept but flagged as possibly out of date.
+export const RING_KEY = 'ring';
+export const RING_MAX = 16;
+
+/**
+ * Apply one change to the record of stored pictures.
+ * @param {{items:Array, uncertain?:boolean}|null} ring
+ * @param {{type:'add', item:object}|{type:'replace', items:Array}|{type:'clear'}|{type:'deleteShown'}} op
+ * @returns {{items:Array, uncertain:boolean, updatedAt:number}}
+ */
+export function ringAfter(ring, op, now = Date.now()) {
+  const items = ring && Array.isArray(ring.items) ? ring.items.slice() : [];
+  let uncertain = !!(ring && ring.uncertain);
+  switch (op && op.type) {
+    case 'add':
+      items.push(op.item);
+      while (items.length > RING_MAX) items.shift();
+      break;
+    case 'replace':
+      items.length = 0;
+      items.push(...(op.items || []).slice(0, RING_MAX));
+      uncertain = false;
+      break;
+    case 'clear':
+      items.length = 0;
+      uncertain = false;
+      break;
+    case 'deleteShown':
+      if (items.length) uncertain = true;
+      break;
+    default:
+      break;
+  }
+  return { items, uncertain, updatedAt: now };
+}
+
 /** True if an error looks like an IndexedDB quota failure (name varies by engine). */
 export function isQuotaError(e) {
   if (!e) return false;
@@ -316,4 +356,18 @@ export async function thumbFromSource(source, maxDim = 128) {
 /** Make an object URL for a stored thumb Blob (caller revokes when replacing/removing). */
 export function thumbURL(blob) {
   return blob ? URL.createObjectURL(blob) : null;
+}
+
+/** Studio's record of the picture page's stored pictures. */
+export async function getRing() {
+  const rec = await getSlot(RING_KEY);
+  return rec && Array.isArray(rec.items) ? rec : { items: [], uncertain: false, updatedAt: 0 };
+}
+
+/** Apply a change (see ringAfter) and save it. Returns the new record. */
+export async function updateRing(op) {
+  const next = ringAfter(await getRing(), op);
+  try { await put(STORE_SLOTS, { area: RING_KEY, ...next }); }
+  catch { /* the in-memory record still renders */ }
+  return next;
 }

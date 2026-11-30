@@ -44,10 +44,6 @@
         <button id="nsWeather" type="button" class="ns-chip device-action" data-live="weather" aria-pressed="false" title="Show the weather live" disabled>Weather</button>
       </div>
       <span id="syncBadge" class="sync-badge" hidden>Clock syncing every minute</span>
-      <div class="db-overview" id="dbOverview" hidden>
-        <span class="db-label">Sent from here</span>
-        <div class="db-thumbs" id="dbThumbs"></div>
-      </div>
     </div>
 
     <nav class="rail-links" aria-label="Help">
@@ -79,6 +75,7 @@
         <button class="tab" role="tab" data-tab="weather" aria-selected="false" aria-controls="panel-weather">Weather</button>
       </nav>
 
+      <div class="lcd-layout">
       <main class="panels">
         <!-- CLOCK -->
         <section class="panel" id="panel-clock" role="tabpanel" data-panel="clock" aria-labelledby="h-clock">
@@ -122,12 +119,13 @@
           </div>
 
           <div id="imageDrop" class="dropzone">
-            <label class="btn">Choose an image
-              <input id="imageFile" type="file" accept="image/*" hidden />
+            <label class="btn">Choose images
+              <input id="imageFile" type="file" accept="image/*" multiple hidden />
             </label>
-            <span class="hint">or drop one here</span>
+            <span class="hint">or drop one or more here</span>
             <p id="imageName" class="hint"></p>
           </div>
+          <div id="imageQueue" class="image-queue" aria-label="Chosen images" hidden></div>
 
           <div class="fields">
             <label>Fit
@@ -340,6 +338,20 @@
         </section>
       </main>
 
+      <aside class="lcd-side" aria-labelledby="h-onboard">
+        <section class="on-board">
+          <h3 id="h-onboard">On your keyboard</h3>
+          <p class="hint">What Studio sent from this browser. The keyboard can't send its pictures back, so anything changed with another app won't show here.</p>
+          <div class="db-overview" id="dbOverview" hidden>
+            <div class="db-thumbs" id="dbThumbs"></div>
+          </div>
+          <div class="ring">
+            <p class="ring-head">Picture page <span id="ringCount" class="log-count"></span></p>
+            <div id="ringGrid" class="ring-grid"></div>
+            <p id="ringNote" class="hint" hidden></p>
+          </div>
+        </section>
+
       <details id="recentsDrawer" class="recents-drawer disclosure">
         <summary>Sent recently <span id="recentsCount" class="log-count">0</span></summary>
         <p class="hint">What Studio sent, remembered in this browser. Click one to load or send it again; pin the ones to keep.</p>
@@ -354,6 +366,8 @@
         </div>
         <ol id="logList" class="log-list" aria-live="polite"></ol>
       </details>
+      </aside>
+      </div>
     </div>
 
     <!-- ============================ LIGHTING ============================ -->
@@ -370,6 +384,8 @@
           <h2 id="h-fx">Effects</h2>
           <p class="lede">Built into the keyboard: they keep running after you close Studio.</p>
 
+          <div class="lcols">
+          <div class="lcol">
           <div class="fields">
             <label>Effect
               <select id="lightEffect" class="device-action" disabled></select>
@@ -398,6 +414,8 @@
             <div id="effectToggles" class="effect-toggles"></div>
           </details>
 
+          </div>
+          <div class="lcol">
           <h3>Side light bar</h3>
           <div class="fields">
             <label class="check"><input id="barIndependent" type="checkbox" class="device-action" checked disabled /> Its own colour and brightness <span class="hint">off = match the keys</span></label>
@@ -409,6 +427,8 @@
             </label>
           </div>
           <p id="barStatus" class="statusline" role="status"></p>
+          </div>
+          </div>
         </section>
 
         <!-- Browser-driven animations -->
@@ -416,6 +436,8 @@
           <h2 id="h-anim">Animations</h2>
           <p class="lede">Run from this page while it's open. One at a time.</p>
 
+          <div class="lcols">
+          <div class="lcol">
           <div class="fx-list">
             <div class="fx-mode">
               <strong>Strobe</strong>
@@ -455,6 +477,8 @@
           </div>
           <p id="fxStatus" class="statusline" role="status"></p>
 
+          </div>
+          <div class="lcol">
           <h3>Your palettes</h3>
           <p class="hint">Two to six colours to loop through. Saved in this browser.</p>
           <div class="palette-editor">
@@ -487,6 +511,8 @@
               <button id="palettePresetSave" type="button" class="btn small">Save</button>
             </div>
             <p id="paletteStatus" class="statusline" role="status"></p>
+          </div>
+          </div>
           </div>
         </section>
 
@@ -564,6 +590,7 @@
           <span id="keymapStatus" class="statusline" role="status"></span>
         </div>
 
+        <div class="keymap-body">
         <div id="keyGrid" class="key-grid" role="group" aria-label="Key layout"></div>
 
         <div class="keymap-tools">
@@ -598,6 +625,7 @@
             <button id="keymapResetBtn" type="button" class="btn danger device-action" disabled title="Put the factory layout back on the keyboard">Restore factory layout</button>
             <p id="deviceStatus" class="hint" role="status"></p>
           </section>
+        </div>
         </div>
       </section>
 

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   SLOT_AREAS, RECENTS_CAP, SETTINGS_KEYS,
   newId, normalizeSettings, makeRecord, capRecents, isQuotaError, getSlot,
+  ringAfter, RING_MAX,
 } from '../src/slots.js';
 
 let pass = 0;
@@ -133,6 +134,35 @@ ok('isQuotaError recognizes QuotaExceededError by name and message', () => {
 // ---- slots CRUD -------------------------------------------------------------
 await okAsync('getSlot catches exceptions (e.g. no IndexedDB) and returns null', async () => {
   assert.equal(await getSlot('main'), null);
+});
+
+// ---- stored pictures on the picture page ------------------------------------
+ok('ringAfter add appends and keeps only the newest 16', () => {
+  let r = null;
+  for (let i = 0; i < RING_MAX + 3; i++) r = ringAfter(r, { type: 'add', item: { name: 'p' + i } }, 1);
+  assert.equal(r.items.length, RING_MAX);
+  assert.equal(r.items[0].name, 'p3');
+  assert.equal(r.items[RING_MAX - 1].name, 'p18');
+});
+ok('ringAfter replace (slideshow) swaps the list and clears the doubt flag', () => {
+  const r = ringAfter({ items: [{ name: 'old' }], uncertain: true }, { type: 'replace', items: [{ name: 'a' }, { name: 'b' }] }, 2);
+  assert.deepEqual(r.items.map((x) => x.name), ['a', 'b']);
+  assert.equal(r.uncertain, false);
+  assert.equal(r.updatedAt, 2);
+});
+ok('ringAfter deleteShown keeps the list but flags it; clear empties it', () => {
+  const r = ringAfter({ items: [{ name: 'a' }] }, { type: 'deleteShown' });
+  assert.equal(r.items.length, 1);
+  assert.equal(r.uncertain, true);
+  assert.equal(ringAfter({ items: [] }, { type: 'deleteShown' }).uncertain, false);
+  const c = ringAfter(r, { type: 'clear' });
+  assert.equal(c.items.length, 0);
+  assert.equal(c.uncertain, false);
+});
+ok('ringAfter does not change the record it was given', () => {
+  const before = { items: [{ name: 'a' }], uncertain: false };
+  ringAfter(before, { type: 'add', item: { name: 'b' } });
+  assert.equal(before.items.length, 1);
 });
 
 console.log(`\n${pass} checks passed.`);

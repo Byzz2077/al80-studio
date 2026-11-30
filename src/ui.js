@@ -889,18 +889,77 @@ function setupImageTab() {
   persistRadio('picDest', 'picDest'); // restore the chosen destination (applyDest below reflects it)
   applyDest(); // set the initial label/note
 
-  function loadFile(file) {
-    if (!file) return;
-    if (file.type && !file.type.startsWith('image/')) {
-      setStatus(statusEl, `Not an image: ${file.name}. Drop a PNG, JPG, GIF, or WebP.`, 'err');
+  // Several images can be chosen at once. The picture page stores up to 16, so all of them go there;
+  // beside the clock holds one, so only the one being previewed is sent.
+  let queue = [];
+  const queueEl = $('#imageQueue');
+  const sendBtn = $('#imageSend');
+  const isImage = (f) => !f.type || f.type.startsWith('image/');
+
+  function renderQueue() {
+    if (!queueEl) return;
+    queueEl.innerHTML = '';
+    queueEl.hidden = queue.length < 2;
+    queue.forEach((q, i) => {
+      const t = el('div', 'queue-thumb' + (q.file === currentFile ? ' selected' : ''));
+      const pick = el('button', 'queue-pick');
+      pick.type = 'button';
+      pick.title = `Preview ${q.file.name}`;
+      const img = el('img'); img.src = q.url; img.alt = q.file.name;
+      pick.appendChild(img);
+      pick.addEventListener('click', () => { currentFile = q.file; nameEl.textContent = q.file.name; renderQueue(); refreshPreview(); });
+      const rm = el('button', 'slide-remove', '×');
+      rm.type = 'button';
+      rm.title = `Remove ${q.file.name}`;
+      rm.setAttribute('aria-label', `Remove ${q.file.name}`);
+      rm.addEventListener('click', () => {
+        URL.revokeObjectURL(q.url);
+        queue.splice(i, 1);
+        if (q.file === currentFile) currentFile = queue[0] ? queue[0].file : null;
+        nameEl.textContent = currentFile ? currentFile.name : '';
+        if (!currentFile) previewImg.removeAttribute('src');
+        renderQueue(); updateSendLabel(); refreshPreview();
+      });
+      t.append(pick, rm);
+      queueEl.appendChild(t);
+    });
+  }
+  function updateSendLabel() {
+    const many = queue.length > 1;
+    sendBtn.textContent = many && readDest() !== 'main' ? `Send ${queue.length} pictures` : 'Send and show';
+    if (many) {
+      nameEl.textContent = readDest() === 'main'
+        ? `${queue.length} images chosen. Beside the clock holds one: the one you're previewing is sent. Choose Picture page to send them all.`
+        : `${queue.length} images chosen. Click one to preview it; the adjustments apply to all.`;
+    }
+  }
+  $$('input[name="picDest"]').forEach((r) => r.addEventListener('change', updateSendLabel));
+
+  function loadFiles(files) {
+    const list = [...(files || [])];
+    if (!list.length) return;
+    const bad = list.filter((f) => !isImage(f));
+    const good = list.filter(isImage);
+    if (!good.length) {
+      setStatus(statusEl, `Not an image: ${bad[0].name}. Drop a PNG, JPG, GIF, or WebP.`, 'err');
       return;
     }
-    currentFile = file;
-    nameEl.textContent = file.name;
+    queue.forEach((q) => URL.revokeObjectURL(q.url));
+    const kept = good.slice(0, slots.RING_MAX);
+    queue = kept.map((file) => ({ file, url: URL.createObjectURL(file) }));
+    currentFile = queue[0].file;
+    nameEl.textContent = currentFile.name;
+    const notes = [];
+    if (bad.length) notes.push(`Skipped ${bad.length} file${bad.length === 1 ? '' : 's'} that aren't images.`);
+    if (good.length > kept.length) notes.push(`The picture page holds ${slots.RING_MAX}, so only the first ${slots.RING_MAX} are kept.`);
+    setStatus(statusEl, notes.join(' '), notes.length ? 'err' : '');
+    renderQueue();
+    updateSendLabel();
     refreshPreview();
   }
+  const loadFile = (file) => loadFiles(file ? [file] : []);
 
-  fileInput.addEventListener('change', (e) => loadFile(e.target.files[0]));
+  fileInput.addEventListener('change', (e) => { loadFiles(e.target.files); e.target.value = ''; });
 
   // Recents "Load into tab": set the destination to match the cached area, then load the source
   // File so the editor's controls apply on the next preview/send.
@@ -916,10 +975,7 @@ function setupImageTab() {
     drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('dragover'); }));
   ['dragleave', 'drop'].forEach((ev) =>
     drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('dragover'); }));
-  drop.addEventListener('drop', (e) => {
-    const file = e.dataTransfer?.files?.[0];
-    if (file) loadFile(file);
-  });
+  drop.addEventListener('drop', (e) => loadFiles(e.dataTransfer?.files));
 
   // live controls
   ['brightness', 'contrast', 'saturation'].forEach((k) => {
@@ -935,64 +991,86 @@ function setupImageTab() {
   // send & show
   const wrap = $('#imageProgressWrap');
   const bar = $('#imageProgress');
-  $('#imageSend').addEventListener('click', async () => {
-    if (!currentFile) { setStatus(statusEl, 'Pick an image first.', 'err'); return; }
-    nowPlayingCtl.stop(); weatherCtl.stop(); // a manual push takes the screen from the live watchers
-    const dest = readDest();
-    setStatus(statusEl, 'Rendering frame…');
+
+  // Render and send one picture. Returns true when the keyboard confirmed it.
+  async function sendOne(file, dest, label, onProg) {
     let frame;
     try {
       // main page = 96x64 mode-2 (the surface that displays); picture page = 96x160 slot.
       frame = dest === 'main'
-        ? await image.imageToMainPageFrame(currentFile, readOpts())
-        : await image.imageToFrame(currentFile, readOpts());
+        ? await image.imageToMainPageFrame(file, readOpts())
+        : await image.imageToFrame(file, readOpts());
     } catch (err) {
-      setStatus(statusEl, 'Render failed: ' + ((err && err.message) || err), 'err');
-      return;
+      setStatus(statusEl, `Render failed for ${file.name}: ` + ((err && err.message) || err), 'err');
+      return false;
     }
     let packets;
     try {
       packets = dest === 'main' ? proto.buildMainPageImage(frame) : proto.buildImageTransfer(frame);
     } catch (err) {
       setStatus(statusEl, 'Build failed: ' + ((err && err.message) || err), 'err');
-      return;
+      return false;
     }
-    wrap.hidden = false;
-    bar.style.width = '0%';
     // Main-page still = a 1-frame mode-2 GIF, so a previously-stored multi-frame GIF can tail under it.
     // Wipe it first (same fix as the GIF tab). Best-effort: silence + ignore so a clear failure can't block.
     if (dest === 'main') {
       setStatus(statusEl, 'Clearing the old GIF…');
       await guardedSend('Clear GIF (pre-upload)', null, proto.buildClearGif(), { gap: 2 });
     }
-    setStatus(statusEl, `Sending ${packets.length} packets…`);
-    const onProg = (f) => { bar.style.width = Math.round(f * 100) + '%'; };
+    setStatus(statusEl, label);
     // picture page = ACK-gated (blasting drops bytes); main page = plain send. (No pre-switch to home —
     // writing the picture buffer while parked on home doesn't land, leaving the old frame on screen.)
+    const ok = dest === 'main'
+      ? await sendGifWithProgress('Picture → main page', statusEl, packets, onProg)
+      : await sendAckGatedWithProgress('Picture → picture page', statusEl, packets, onProg);
+    if (!ok) return false;
+    // Remember what Studio just pushed (client-side slot cache).
+    const area = dest === 'main' ? 'main' : 'picture';
+    const [tw, th] = dest === 'main' ? [proto.MP_W, proto.MP_H] : [proto.WIDTH, proto.HEIGHT];
+    const thumbBlob = await thumbFromFrame(frame, tw, th);
+    await capturePush({
+      area, name: file.name || 'Picture', kind: 'image',
+      sourceBlob: file, settings: { ...readOpts(), dest }, thumbBlob,
+    });
+    if (dest !== 'main') await ringChange({ type: 'add', item: { name: file.name || 'Picture', thumbBlob, pushedAt: Date.now() } });
+    return true;
+  }
+
+  let sending = false;
+  sendBtn.addEventListener('click', async () => {
+    if (!currentFile) { setStatus(statusEl, 'Pick an image first.', 'err'); return; }
+    if (sending) return;
+    nowPlayingCtl.stop(); weatherCtl.stop(); // a manual push takes the screen from the live watchers
+    const dest = readDest();
+    const files = dest === 'main' ? [currentFile] : queue.map((q) => q.file);
+    if (!files.length) files.push(currentFile);
+    const n = files.length;
+    sending = true;
+    sendBtn.disabled = true;
+    wrap.hidden = false;
+    bar.style.width = '0%';
+    let sent = 0;
     try {
-      const ok = dest === 'main'
-        ? await sendGifWithProgress('Picture → main page', statusEl, packets, onProg)
-        : await sendAckGatedWithProgress('Picture → picture page', statusEl, packets, onProg);
-      if (ok) {
-        if (dest === 'main') {
-          setNowShowing('clock'); // main page = clock + your image
-          setStatus(statusEl, 'Saved to the main page — it should be showing now.', 'ok');
-        } else {
-          setStatus(statusEl, 'Switching to picture page…');
-          const shown = await guardedSend('View → Picture', statusEl, proto.buildView(proto.VIEW.PICTURE), { gap: 1 });
-          if (shown) setNowShowing('picture');
-          setStatus(statusEl, 'Sent to the picture page (may not display on your firmware).', 'ok');
-        }
-        // Remember what Studio just pushed (client-side slot cache).
-        const area = dest === 'main' ? 'main' : 'picture';
-        const [tw, th] = dest === 'main' ? [proto.MP_W, proto.MP_H] : [proto.WIDTH, proto.HEIGHT];
-        const thumbBlob = await thumbFromFrame(frame, tw, th);
-        await capturePush({
-          area, name: currentFile.name || 'Picture', kind: 'image',
-          sourceBlob: currentFile, settings: { ...readOpts(), dest }, thumbBlob,
-        });
+      for (let i = 0; i < n; i++) {
+        const label = n > 1 ? `Sending picture ${i + 1} of ${n}…` : 'Sending…';
+        const ok = await sendOne(files[i], dest, label, (f) => { bar.style.width = Math.round(((i + f) / n) * 100) + '%'; });
+        if (!ok) break;
+        sent++;
+        if (i < n - 1) await sleep(200); // let the screen store each picture
       }
+      if (!sent) return;
+      if (dest === 'main') {
+        setNowShowing('clock'); // main page = clock + your image
+        setStatus(statusEl, 'Sent. It shows beside the clock.', 'ok');
+        return;
+      }
+      const shown = await guardedSend('View → Picture', statusEl, proto.buildView(proto.VIEW.PICTURE), { gap: 1 });
+      if (shown) setNowShowing('picture');
+      if (sent < n) setStatus(statusEl, `Sent ${sent} of ${n} pictures; the rest didn't go through.`, 'err');
+      else setStatus(statusEl, n > 1 ? `Sent ${n} pictures to the picture page. Use Next to step through them.` : 'Sent to the picture page.', 'ok');
     } finally {
+      sending = false;
+      sendBtn.disabled = !connected;
       setTimeout(() => { wrap.hidden = true; }, 800);
     }
   });
@@ -1500,9 +1578,11 @@ class SlideshowTab {
     this.bar.style.width = '0%';
     const opts = this.readOpts();
     const n = this.slides.length;
+    const ringItems = [];
     try {
       setStatus(this.statusEl, 'Clearing picture slots…');
       if (!(await guardedSend('Clear pictures', this.statusEl, proto.buildClearPicture(), { gap: 2 }))) return;
+      await ringChange({ type: 'clear' });
       for (let i = 0; i < n; i++) {
         setStatus(this.statusEl, `Uploading slide ${i + 1} of ${n}…`);
         let frame;
@@ -1516,6 +1596,7 @@ class SlideshowTab {
           this.bar.style.width = Math.round(((i + f) / n) * 100) + '%';
         }, { gap: 0 });
         if (!ok) return;
+        ringItems.push({ name: this.slides[i].file.name || `Slide ${i + 1}`, thumbBlob: await thumbFromFrame(frame, proto.WIDTH, proto.HEIGHT), pushedAt: Date.now() });
         if (i < n - 1) await sleep(200); // let the device commit each picture
       }
       setStatus(this.statusEl, 'Showing slideshow…');
@@ -1534,7 +1615,9 @@ class SlideshowTab {
         sources: this.slides.map((s) => s.file), settings: { ...opts, interval: +this.intervalEl.value },
         thumbBlob, frameCount: n,
       });
+      await ringChange({ type: 'replace', items: ringItems });
     } finally {
+      if (ringItems.length && ringItems.length < n) ringChange({ type: 'replace', items: ringItems });
       this.setBusy(false);
       setTimeout(() => { this.wrap.hidden = true; }, 800);
     }
@@ -1987,8 +2070,8 @@ function setupWeatherTab() {
 // never "on the device now". Cards + the device-bar overview + a recents gallery all read the same
 // IndexedDB store (src/slots.js); Re-push re-derives frames from the cached source + settings.
 
-const AREA_LABEL = { main: 'Main page', picture: 'Picture page', gif: 'GIF page', startup: 'Startup' };
-const AREA_LABEL_SHORT = { main: 'Main', picture: 'Picture', gif: 'GIF', startup: 'Startup' };
+const AREA_LABEL = { main: 'Beside the clock', picture: 'Picture page', gif: 'GIF page', startup: 'Power-on animation' };
+const AREA_LABEL_SHORT = { main: 'Beside the clock', picture: 'Picture page', gif: 'GIF page', startup: 'Power-on' };
 const AREA_TAB = { main: 'picture', picture: 'picture', gif: 'gif', startup: 'gif' };
 const KIND_TAB = { image: 'picture', gif: 'gif', slideshow: 'slideshow' };
 const KIND_FILE = { image: '#imageFile', gif: '#gifFile', slideshow: '#slideFile' };
@@ -2136,6 +2219,7 @@ async function rePushSlot(slot, { onStatus = () => {}, onProgress = () => {} } =
     onStatus('Sending…');
     const ok = await sendAckGatedWithProgress('Re-push Picture → picture page', null, packets, onProgress);
     if (!ok) throw new Error('Send failed.');
+    await ringChange({ type: 'add', item: { name: slot.name, thumbBlob: slot.thumbBlob, pushedAt: Date.now() } });
     await guardedSend('View → Picture', null, proto.buildView(proto.VIEW.PICTURE), { gap: 1 });
     setNowShowing('picture');
   }
@@ -2147,6 +2231,7 @@ async function rePushSlideshow(slot, { onStatus = () => {}, onProgress = () => {
   const s = slot.settings || {};
   onStatus('Clearing picture slots…');
   if (!(await guardedSend('Clear pictures', null, proto.buildClearPicture(), { gap: 2 }))) throw new Error('Clear failed.');
+  await ringChange({ type: 'clear' });
   const n = files.length;
   for (let i = 0; i < n; i++) {
     onStatus(`Uploading slide ${i + 1} of ${n}…`);
@@ -2154,6 +2239,7 @@ async function rePushSlideshow(slot, { onStatus = () => {}, onProgress = () => {
     const packets = proto.buildImageTransfer(frame);
     const ok = await sendAckGatedWithProgress(`Re-push slide ${i + 1}/${n}`, null, packets, (f) => onProgress((i + f) / n));
     if (!ok) throw new Error('Send failed on slide ' + (i + 1));
+    await ringChange({ type: 'add', item: { name: files[i].name || `Slide ${i + 1}`, thumbBlob: await thumbFromFrame(frame, proto.WIDTH, proto.HEIGHT), pushedAt: Date.now() } });
     if (i < n - 1) await sleep(200);
   }
   if (!await guardedSend('Slideshow → show', null, proto.buildView(proto.VIEW.PICTURE), { gap: 1 })) throw new Error('Could not switch to the slideshow.');
@@ -2184,7 +2270,8 @@ async function doClear(area) {
   await slots.clearSlot(area);
   if (connected && confirm(`Cleared Studio's record of the ${AREA_LABEL[area]}. Also erase this area on the keyboard now?`)) {
     const packets = area === 'picture' ? proto.buildClearPicture() : proto.buildClearGif();
-    await guardedSend('Clear ' + AREA_LABEL[area], null, packets, { gap: 2 });
+    const ok = await guardedSend('Clear ' + AREA_LABEL[area], null, packets, { gap: 2 });
+    if (ok && area === 'picture') await ringChange({ type: 'clear' });
   }
   refreshSlotsUI();
 }
@@ -2266,6 +2353,7 @@ function renderBarOverview(map) {
     if (!slot && !live) continue;
     const b = el('button', 'db-thumb' + (live ? ' is-live' : ''));
     b.type = 'button';
+    b.dataset.area = area;
     const liveLabel = (LIVE_LABELS[liveKind] || LIVE_LABELS.np).card;
     b.title = live ? liveLabel : `${slot.name} — last pushed from Studio ${relTime(slot.pushedAt)}`;
     if (live) {
@@ -2372,6 +2460,39 @@ async function refreshSlotsUI() {
   const map = await slots.allSlots();
   await renderAllCards(map);
   await renderRecents();
+  await renderRing();
+}
+
+// ---- the picture page's stored pictures, as Studio sent them ----
+async function ringChange(op) {
+  try { await slots.updateRing(op); } catch (e) { console.warn('[slots] ring update failed:', e); }
+  renderRing();
+}
+async function renderRing() {
+  const grid = document.getElementById('ringGrid');
+  const count = document.getElementById('ringCount');
+  const note = document.getElementById('ringNote');
+  if (!grid) return;
+  const ring = await slots.getRing();
+  grid.innerHTML = '';
+  ring.items.forEach((it, i) => {
+    const tile = el('figure', 'ring-tile');
+    const img = el('img');
+    img.alt = it.name || `Picture ${i + 1}`;
+    if (it.thumbBlob) img.src = objURL(it.thumbBlob);
+    tile.title = `${it.name || 'Picture'}, sent ${relTime(it.pushedAt)}`;
+    tile.append(img, el('figcaption', 'ring-idx', String(i + 1)));
+    grid.appendChild(tile);
+  });
+  if (count) count.textContent = `${ring.items.length} of ${slots.RING_MAX}`;
+  // The picture page is shown as the list below, so its single tile in the overview is only kept
+  // while that list is empty (e.g. pictures sent before Studio kept the list).
+  const tile = document.querySelector('#dbThumbs .db-thumb[data-area="picture"]');
+  if (tile) tile.hidden = ring.items.length > 0;
+  if (note) {
+    note.hidden = !ring.uncertain;
+    note.textContent = 'A picture was deleted with "Delete shown", so one of these may be gone.';
+  }
 }
 
 // Restore all cards + recents on load.
@@ -3292,14 +3413,20 @@ function setupClearActions() {
     if (!confirm("Delete the picture currently on the keyboard's screen?")) return;
     setStatus(spStatus, 'Deleting shown picture…');
     const ok = await guardedSend('Delete shown picture', spStatus, proto.buildDeletePicture(), { gap: 2 });
-    if (ok) setStatus(spStatus, 'Deleted the shown picture. Press Next to check the next slot.', 'ok');
+    if (ok) {
+      setStatus(spStatus, 'Deleted the shown picture. Press Next to check the next one.', 'ok');
+      ringChange({ type: 'deleteShown' });
+    }
   });
 
   $('#picClearAll').addEventListener('click', async () => {
     if (!confirm('Erase ALL 16 stored pictures on the keyboard? This cannot be undone.')) return;
     setStatus(spStatus, 'Clearing all pictures…');
     const ok = await guardedSend('Clear all pictures', spStatus, proto.buildClearAllPictures(), { gap: 2 });
-    if (ok) setStatus(spStatus, 'All stored pictures cleared.', 'ok');
+    if (ok) {
+      setStatus(spStatus, 'All stored pictures deleted.', 'ok');
+      ringChange({ type: 'clear' });
+    }
   });
 }
 
