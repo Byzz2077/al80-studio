@@ -530,16 +530,18 @@
             <div class="fields">
               <label class="music-control music-style-picker">Style
                 <select id="musicMode" class="device-action" disabled>
+                  <option value="follow">Follow the frequencies</option>
+                  <option value="one">One colour</option>
                   <option value="spectrum">Spectrum</option>
                   <option value="ripples">Ripples on the beat</option>
                   <option value="glow">Glow</option>
                 </select>
               </label>
               <p id="musicStyleNote" class="hint music-style-note"></p>
-              <label class="music-control">Colours
+              <label class="music-control music-colours">Colours
                 <select id="musicColours">
                   <option value="rainbow">Rainbow</option>
-                  <option value="one">One colour</option>
+                  <option value="one">My colour</option>
                 </select>
               </label>
               <label class="music-control color-field">Colour <input id="musicColor" type="color" value="#ff2d95" class="device-action" disabled /></label>

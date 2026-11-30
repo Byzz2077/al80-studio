@@ -2960,17 +2960,30 @@ function setupLightingMusic(controls, fx) {
     if (musicLevelOut) musicLevelOut.textContent = input == null ? '--' : live ? `${Math.round(db)} dB` : 'silent';
   };
   const STYLE_NOTES = {
+    follow: 'The whole board takes the colour of the sound: red for bass, through green, to blue and violet for treble. It glides rather than jumps.',
+    one: 'Your colour on the whole board, brightening and dimming with the music.',
     spectrum: 'Bars across the keys: bass on the left, treble on the right, rising from the bottom row as it gets louder.',
     ripples: 'Each beat sends a ring out from the middle of the board.',
     glow: 'The whole board brightens and dims with the music, slowly enough not to flicker.',
   };
-  const currentStyle = () => (viz.STYLES.includes(musicMode.value) ? musicMode.value : viz.STYLE.SPECTRUM);
+  const currentStyle = () => (viz.STYLES.includes(musicMode.value) ? musicMode.value : viz.STYLE.FOLLOW);
   const renderMusicStyle = () => {
-    if (musicStyleNote) musicStyleNote.textContent = STYLE_NOTES[currentStyle()] || '';
-    musicColor?.closest('.music-control')?.toggleAttribute('hidden', musicColours?.value !== 'one');
+    const style = currentStyle();
+    if (musicStyleNote) musicStyleNote.textContent = STYLE_NOTES[style] || '';
+    // Follow picks its own colours and One colour always uses the picker.
+    const hasColours = style !== viz.STYLE.FOLLOW && style !== viz.STYLE.ONE;
+    musicColours?.closest('.music-control')?.toggleAttribute('hidden', !hasColours);
+    const usesPicker = style === viz.STYLE.ONE || (hasColours && musicColours?.value === 'one');
+    musicColor?.closest('.music-control')?.toggleAttribute('hidden', !usesPicker);
   };
+  // Carry over the style chosen in the first version of music mode.
+  try {
+    const OLD = { picked: 'one', follow: 'follow', zones: 'spectrum', pulse: 'ripples', breathe: 'glow' };
+    const old = localStorage.getItem('al80.pref.musicMode');
+    if (localStorage.getItem('al80.pref.musicStyle') == null && OLD[old]) localStorage.setItem('al80.pref.musicStyle', OLD[old]);
+  } catch { /* storage unavailable */ }
   persist(musicMode, 'musicStyle');
-  if (!viz.STYLES.includes(musicMode.value)) musicMode.value = viz.STYLE.SPECTRUM;
+  if (!viz.STYLES.includes(musicMode.value)) musicMode.value = viz.STYLE.FOLLOW;
   if (musicColours) persist(musicColours, 'musicColours');
   musicMode.addEventListener('change', renderMusicStyle);
   musicColours?.addEventListener('change', renderMusicStyle);
@@ -3091,10 +3104,10 @@ function setupLightingMusic(controls, fx) {
     const fw = await fwPromise;
     if (startToken !== audioToken) { stopMusic(); return; }
     if (fw !== 'custom') {
-      // Stock firmware can only show one colour at a time: Glow, on Solid Color, put back on Stop.
+      // Stock firmware can only show one colour at a time: the whole-board styles, on Solid Color,
+      // with the saved lighting put back on Stop.
       perKeyOptions.forEach((o) => { o.disabled = true; });
-      musicMode.value = viz.STYLE.GLOW;
-      renderMusicStyle();
+      if (viz.PER_KEY.has(currentStyle())) { musicMode.value = viz.STYLE.FOLLOW; renderMusicStyle(); }
       await holdLighting('stock');
       heldForStock = true;
       if (startToken !== audioToken) { stopMusic(); return; }
@@ -3108,7 +3121,7 @@ function setupLightingMusic(controls, fx) {
     const token = ++audioToken;
     const frameMs = fw === 'custom' ? 1000 / 30 : 1000 / 40;
     let lastFrameAt = null;
-    setStatus(musicStatus, fw === 'custom' ? 'Playing along. Press Stop to go back to your lighting.' : 'Playing along (stock firmware: Glow only). Press Stop to go back to your lighting.', 'ok');
+    setStatus(musicStatus, fw === 'custom' ? 'Playing along. Press Stop to go back to your lighting.' : 'Playing along (stock firmware: whole-board styles only). Press Stop to go back to your lighting.', 'ok');
 
     const tick = async (now) => {
       if (token !== audioToken) return;
@@ -3124,14 +3137,15 @@ function setupLightingMusic(controls, fx) {
       const threshold = musicThreshold ? +musicThreshold.value / 100 * 0.5 : 0.02;
       const fall = Math.max(0, Math.min(100, +musicDecay.value || 0)) / 100;
       const picked = musicColor ? rgbToHueSat(musicColor.value) : { hue: 0, sat: 255 };
-      const colour = { rainbow: musicColours?.value !== 'one', hue: picked.hue, sat: picked.sat };
+      const style = currentStyle();
+      const colour = { rainbow: style !== viz.STYLE.ONE && musicColours?.value !== 'one', hue: picked.hue, sat: picked.sat };
       const an = viz.analyse(freq, wave, state, { bins, now, dt, threshold, fall });
       renderMusicLevel(viz.waveRms(wave));
       let packets;
       if (fw === 'custom') {
-        packets = proto.buildLiveFrame(viz.render(currentStyle(), an, state, { now, dt, cap, colour }));
+        packets = proto.buildLiveFrame(viz.render(style, an, state, { now, dt, cap, colour }));
       } else {
-        packets = music.pickSaveLessCommand('stock', viz.glowHSV(an, state, { dt, cap, colour }));
+        packets = music.pickSaveLessCommand('stock', viz.boardHSV(style, an, state, { dt, cap, colour }));
       }
       try {
         musicInFlight = musicInFlight.catch(() => {}).then(() => hid.send(packets, { gap: 0 }));

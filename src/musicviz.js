@@ -6,14 +6,19 @@
 //   Spectrum  bars across the board, bass on the left, treble on the right, rising from the bottom row
 //   Ripples   a ring spreads out from the middle of the board on each beat
 //   Glow      the whole board breathes with the loudness, slowly, no per-transient pumping
-// Spectrum and Ripples need the custom firmware's per-key stream (0x49); Glow also works as a single
-// colour, so it is the style offered on stock firmware.
+// and two whole-board styles carried over from the first version, smoothed:
+//   Follow    the colour follows where the sound sits, from red (bass) to violet (treble)
+//   One       your colour, with the brightness following the music
+// Spectrum and Ripples need the custom firmware's per-key stream (0x49); the whole-board styles are
+// one colour per frame, so they also work on stock firmware.
 //
 // Everything here works on time in milliseconds rather than frame counts, so the look doesn't change
 // with the frame rate the host manages to send at.
 
-export const STYLE = Object.freeze({ SPECTRUM: 'spectrum', RIPPLES: 'ripples', GLOW: 'glow' });
-export const STYLES = Object.freeze([STYLE.SPECTRUM, STYLE.RIPPLES, STYLE.GLOW]);
+export const STYLE = Object.freeze({
+  FOLLOW: 'follow', ONE: 'one', SPECTRUM: 'spectrum', RIPPLES: 'ripples', GLOW: 'glow',
+});
+export const STYLES = Object.freeze([STYLE.FOLLOW, STYLE.ONE, STYLE.SPECTRUM, STYLE.RIPPLES, STYLE.GLOW]);
 /** Styles that need a colour per key (custom firmware only). */
 export const PER_KEY = Object.freeze(new Set([STYLE.SPECTRUM, STYLE.RIPPLES]));
 
@@ -60,6 +65,8 @@ export function newVizState() {
     beatCount: 0,
     rings: [],                        // {t0, hue}
     hueDrift: 0,                      // Glow's slowly turning hue (0..255)
+    centre: 0.3,                      // Follow: where the sound sits, 0 = bass .. 1 = treble
+    raw: new Float32Array(BANDS),     // this frame's band levels before normalising (byte scale)
     hueKick: 0,                       // extra hue added on beats, eased in
   };
 }
@@ -124,6 +131,7 @@ export function analyse(freq, wave, state, o) {
     let sum = 0;
     for (let i = lo; i <= hi; i++) sum += freq[i];
     const v = sum / ((hi - lo + 1) * 255);
+    state.raw[b] = v;
     if (active) {
       if (!state.primed) state.avg[b] = v;
       else state.avg[b] += (v - state.avg[b]) * avgRate;
@@ -160,7 +168,7 @@ export function analyse(freq, wave, state, o) {
 
 /** HSV (0..255 each) → [r,g,b] 0..255. */
 export function hsvToRgb(h, s, v) {
-  h = ((h % 256) + 256) % 256 / 256 * 6;
+  h = ((((+h || 0) % 256) + 256) % 256) / 256 * 6;
   s /= 255; v /= 255;
   const i = Math.floor(h), f = h - i;
   const p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f));
@@ -244,8 +252,8 @@ export function render(style, an, state, o) {
     return out;
   }
 
-  // GLOW: one colour for the whole board.
-  const hsv = glowHSV(an, state, o);
+  // Whole-board styles: one colour for every key.
+  const hsv = boardHSV(style, an, state, o);
   const [r, g, b] = hsvToRgb(hsv.hue, hsv.sat, hsv.val);
   for (let i = 0; i < LED_COUNT; i++) { out[i * 3] = r; out[i * 3 + 1] = g; out[i * 3 + 2] = b; }
   return out;
@@ -269,4 +277,44 @@ export function glowHSV(an, state, o) {
   const hue = colour.rainbow ? Math.round(state.hueDrift) : colour.hue;
   const val = Math.round((0.12 + 0.88 * an.glow) * cap * 255);
   return { hue, sat: colour.rainbow ? 255 : colour.sat, val };
+}
+
+/**
+ * Follow: the colour tracks the spectral centre (where the energy sits, on the log band scale),
+ * smoothed over ~150 ms so it glides between colours. The first version jumped to the single
+ * loudest FFT bin each frame, which on real music hops around constantly. Brightness follows the
+ * loudness with a quick rise and the Fade out time.
+ */
+export function followHSV(an, state, o) {
+  const dt = Math.max(1, Math.min(100, o.dt || 33));
+  const cap = clamp01(o.cap == null ? 1 : o.cap);
+  if (an.active) {
+    // Weight each band by how far it sits above the floor, in power terms so loud parts lead.
+    let wsum = 0, psum = 0;
+    for (let b = 0; b < BANDS; b++) {
+      const w = Math.max(0, state.raw[b] - 0.15) ** 2;
+      wsum += w; psum += w * (b / (BANDS - 1));
+    }
+    if (wsum > 0) {
+      // Stretch: music's centre lives in roughly the lower two thirds of the bands.
+      const target = clamp01((psum / wsum - 0.15) / 0.55);
+      state.centre += (target - state.centre) * Math.min(1, dt / 150);
+    }
+  }
+  const hue = Math.round(state.centre * 200);
+  return { hue, sat: 255, val: Math.round((0.1 + 0.9 * an.level) * cap * 255) };
+}
+
+/** One colour: the picked colour, brightness follows the loudness (quick rise, Fade out time). */
+export function oneHSV(an, state, o) {
+  const cap = clamp01(o.cap == null ? 1 : o.cap);
+  const colour = o.colour || { hue: 0, sat: 255 };
+  return { hue: colour.hue ?? 0, sat: colour.sat ?? 255, val: Math.round((0.1 + 0.9 * an.level) * cap * 255) };
+}
+
+/** The single colour for a whole-board style (also what stock firmware gets). */
+export function boardHSV(style, an, state, o) {
+  if (style === STYLE.FOLLOW) return followHSV(an, state, o);
+  if (style === STYLE.ONE) return oneHSV(an, state, o);
+  return glowHSV(an, state, o);
 }
