@@ -4,6 +4,7 @@
 // that reads as flicker: brightness pumps on every transient and the colour hops between bands.
 // These styles give the sound a shape on the keys instead:
 //   Spectrum  bars across the board, bass on the left, treble on the right, rising from the bottom row
+//   Spectrum, more bars: the same with a chosen number of bars (8-24)
 //   Piano     one key per note: each row is an octave (lowest at the bottom), each column one of the
 //             12 notes, so a melody walks across the board and a chord lights its own keys
 //   Ripples   a ring spreads out from the middle of the board on each beat
@@ -18,11 +19,14 @@
 // with the frame rate the host manages to send at.
 
 export const STYLE = Object.freeze({
-  FOLLOW: 'follow', ONE: 'one', SPECTRUM: 'spectrum', PIANO: 'piano', RIPPLES: 'ripples', GLOW: 'glow',
+  FOLLOW: 'follow', ONE: 'one', SPECTRUM: 'spectrum', SPECTRUM_FINE: 'spectrum-fine', PIANO: 'piano',
+  RIPPLES: 'ripples', GLOW: 'glow',
 });
-export const STYLES = Object.freeze([STYLE.FOLLOW, STYLE.ONE, STYLE.SPECTRUM, STYLE.PIANO, STYLE.RIPPLES, STYLE.GLOW]);
+export const STYLES = Object.freeze([STYLE.FOLLOW, STYLE.ONE, STYLE.SPECTRUM, STYLE.SPECTRUM_FINE, STYLE.PIANO, STYLE.RIPPLES, STYLE.GLOW]);
 /** Styles that need a colour per key (custom firmware only). */
-export const PER_KEY = Object.freeze(new Set([STYLE.SPECTRUM, STYLE.PIANO, STYLE.RIPPLES]));
+export const PER_KEY = Object.freeze(new Set([STYLE.SPECTRUM, STYLE.SPECTRUM_FINE, STYLE.PIANO, STYLE.RIPPLES]));
+/** Spectrum keeps 14 bars; the fine version takes the Bars setting. */
+export const barsFor = (style, setting) => (style === STYLE.SPECTRUM_FINE ? setting : BANDS);
 /** FFT size each style wants: Piano needs fine pitch steps in the low notes, the rest want speed. */
 export const fftSizeFor = (style) => (style === STYLE.PIANO ? 8192 : 2048);
 
@@ -50,8 +54,8 @@ export const BANDS = 14;          // default number of Spectrum bars
 export const MIN_BARS = 8, MAX_BARS = 24;
 const F_LO = 40, F_HI = 14000;
 // Analyser byte scale (set analyser.minDecibels/maxDecibels to these in the host).
-export const MIN_DB = -85, MAX_DB = -20;
-const SPREAD = 0.24; // a band this far (~16 dB) above/below its average reaches full/empty
+export const MIN_DB = -100, MAX_DB = -20;
+const SPREAD = 0.2;  // a band this far (~16 dB) above/below its average reaches full/empty
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smoothstep = (x) => { const t = clamp01(x); return t * t * (3 - 2 * t); };
@@ -214,7 +218,9 @@ export function analyse(freq, wave, state, o) {
       if (!state.primed) state.avg[b] = v;
       else state.avg[b] += (v - state.avg[b]) * avgRate;
     }
-    const norm = active ? smoothstep((v - state.avg[b]) / SPREAD + 0.38) * smoothstep((v - 0.08) / 0.2) : 0;
+    // The floor sits just above digital silence (~-96 dB). It used to be ~-80 dB, which in piano or
+    // orchestral music (treble rolls off fast) kept the right quarter of the board dark.
+    const norm = active ? smoothstep((v - state.avg[b]) / SPREAD + 0.38) * smoothstep((v - 0.05) / 0.12) : 0;
     const cur = state.bands[b];
     state.bands[b] = norm > cur
       ? cur + (norm - cur) * Math.min(1, dt / 30)
@@ -290,7 +296,7 @@ export function render(style, an, state, o) {
     out[i * 3] = r; out[i * 3 + 1] = g; out[i * 3 + 2] = b;
   };
 
-  if (style === STYLE.SPECTRUM) {
+  if (style === STYLE.SPECTRUM || style === STYLE.SPECTRUM_FINE) {
     for (let i = 0; i < LED_COUNT; i++) {
       const u = LED_X[i] / MAX_X;
       const rowFromBottom = 1 - LED_Y[i] / MAX_Y;        // 0 = bottom row, 1 = F-key row

@@ -307,4 +307,38 @@ ok('beats still work with a different number of bars', () => {
   assert.ok(beats >= 6, `${beats} beats`);
 });
 
+ok('Spectrum keeps 14 bars; only "more bars" follows the setting', () => {
+  assert.equal(viz.barsFor(viz.STYLE.SPECTRUM, 22), 14);
+  assert.equal(viz.barsFor(viz.STYLE.SPECTRUM_FINE, 22), 22);
+});
+
+ok('spectrum: with piano-like music (treble falling fast) the right side still lights', () => {
+  // per-bin level falls 9 dB per octave above 100 Hz; each band wobbles a few dB per frame
+  const binHz = SR / FFT;
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const s = viz.newVizState();
+  const lit = new Float64Array(82); let frames = 0;
+  for (let t = 0; t < 12000; t += 33) {
+    const wob = bins.map(() => (rnd() - 0.5) * 8);
+    const f = new Uint8Array(FFT / 2);
+    bins.forEach(([lo, hi], b) => {
+      for (let i = lo; i <= hi; i++) {
+        const db = -35 - 9 * Math.max(0, Math.log2((i * binHz) / 100)) + wob[b];
+        f[i] = Math.max(0, Math.min(255, Math.round((db - viz.MIN_DB) / (viz.MAX_DB - viz.MIN_DB) * 255)));
+      }
+    });
+    const an = viz.analyse(f, wave(0.3), s, opts(t));
+    if (t < 3000) continue;
+    const rgb = viz.render(viz.STYLE.SPECTRUM, an, s, { now: t, colour: { rainbow: true } });
+    for (let i = 0; i < 82; i++) if (lum(rgb, i) > 150) lit[i]++;
+    frames++;
+  }
+  const share = (pred) => {
+    const idx = viz.LED_X.map((x, i) => i).filter((i) => pred(viz.LED_X[i]));
+    return idx.reduce((a, i) => a + lit[i], 0) / idx.length / frames;
+  };
+  const left = share((x) => x < 75), right = share((x) => x >= 170);
+  assert.ok(right > left * 0.6, `right ${right.toFixed(2)} vs left ${left.toFixed(2)}`);
+});
+
 console.log(`\n${pass} checks passed.`);

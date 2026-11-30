@@ -2965,6 +2965,7 @@ function setupLightingMusic(controls, fx) {
     follow: 'The whole board takes the colour of the sound: red for bass, through green, to blue and violet for treble. It glides rather than jumps.',
     one: 'Your colour on the whole board, brightening and dimming with the music.',
     spectrum: 'Bars across the keys: bass on the left, treble on the right, rising from the bottom row as it gets louder.',
+    'spectrum-fine': 'Spectrum with narrower bars: choose how many below.',
     piano: 'One key per note. Each row is an octave, lowest at the bottom; each column is one of the 12 notes, C on the left. Best with piano and clear melodies; it reacts about a sixth of a second late.',
     ripples: 'Each beat sends a ring out from the middle of the board.',
     glow: 'The whole board brightens and dims with the music, slowly enough not to flicker.',
@@ -2978,7 +2979,7 @@ function setupLightingMusic(controls, fx) {
     musicColours?.closest('.music-control')?.toggleAttribute('hidden', !hasColours);
     const usesPicker = style === viz.STYLE.ONE || (hasColours && musicColours?.value === 'one');
     musicColor?.closest('.music-control')?.toggleAttribute('hidden', !usesPicker);
-    musicBars?.closest('.music-control')?.toggleAttribute('hidden', style !== viz.STYLE.SPECTRUM);
+    musicBars?.closest('.music-control')?.toggleAttribute('hidden', style !== viz.STYLE.SPECTRUM_FINE);
   };
   // Carry over the style chosen in the first version of music mode.
   try {
@@ -2995,7 +2996,7 @@ function setupLightingMusic(controls, fx) {
   renderMusicStyle();
   persist(musicCap, 'musicCap255', (el) => { musicCapOut.textContent = el.value; });
   if (musicBars) {
-    persist(musicBars, 'musicBars', (el) => { musicBarsOut.textContent = el.value; });
+    persist(musicBars, 'musicBarsFine', (el) => { musicBarsOut.textContent = el.value; });
     musicBars.addEventListener('input', () => { musicBarsOut.textContent = musicBars.value; });
   }
   persist(musicDecay, 'musicDecay', (el) => { musicDecayOut.textContent = el.value + '%'; });
@@ -3107,7 +3108,7 @@ function setupLightingMusic(controls, fx) {
     analyser.maxDecibels = viz.MAX_DB;
     srcNode.connect(analyser);                     // NEVER analyser.connect(destination)
     const sampleRate = audioCtx.sampleRate;
-    const barCount = () => (musicBars ? +musicBars.value : viz.BANDS);
+    const barCount = () => viz.barsFor(currentStyle(), musicBars ? +musicBars.value : viz.BANDS);
     let bins = viz.bandBins(sampleRate, analyser.fftSize, barCount());
     let pianoBins = viz.noteBins(sampleRate, analyser.fftSize);
 
