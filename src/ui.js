@@ -96,11 +96,34 @@ function normalizeStatus(s) {
 // the outcome. window.__al80log mirrors the entries for live debugging in DevTools.
 window.__al80log = window.__al80log || [];
 
+// ---- how Studio writes times and dates ------------------------------------------
+// The browser's own formats follow its language, which for many people in Europe is US English:
+// 07:44 PM and 11/30. Studio formats them itself instead: 24-hour unless the Clock tab's 12-hour box
+// is ticked, and day-first unless "Month first" is chosen (default: month first only for US time zones).
+const pad2 = (n) => String(n).padStart(2, '0');
+const uses12h = () => !!document.getElementById('clock12hr')?.checked;
+function monthFirst() {
+  const sel = document.getElementById('dateOrder');
+  if (sel) return sel.value === 'mdy';
+  try { return /^America\//.test(Intl.DateTimeFormat().resolvedOptions().timeZone); } catch { return false; }
+}
+function fmtTime(d, seconds = true) {
+  const s = seconds ? ':' + pad2(d.getSeconds()) : '';
+  if (!uses12h()) return `${pad2(d.getHours())}:${pad2(d.getMinutes())}${s}`;
+  return `${d.getHours() % 12 || 12}:${pad2(d.getMinutes())}${s} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+}
+function fmtDate(d) {
+  return monthFirst()
+    ? `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}/${d.getFullYear()}`
+    : `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()}`;
+}
+const fmtDateTime = (d) => `${fmtDate(d)} ${fmtTime(d, false)}`;
+
 function devLog(label, info = {}) {
   const now = new Date();
   const entry = {
     t: now.toISOString(),
-    time: now.toLocaleTimeString(),
+    time: fmtTime(now),
     label,
     ...info, // { packets, ok, ms, error, reply? }
   };
@@ -756,14 +779,25 @@ function setupNowShowing() {
 let clockSyncTimer = null;
 let clockLiveTimer = null; // 1s UI ticker for the live-time hero (not the device sync)
 
+/** The "Set a different time" fields as a Date, or null with a reason when they don't parse. */
 function readClockDate() {
-  // Compose a Date from the time + date inputs; fall back to now.
-  const t = $('#clockTime').value;
-  const d = $('#clockDate').value;
-  if (!t || !d) return new Date();
-  const [hh, mm, ss = '0'] = t.split(':');
-  const [Y, M, D] = d.split('-');
-  return new Date(+Y, +M - 1, +D, +hh, +mm, +ss);
+  const t = ($('#clockTime').value || '').trim();
+  const d = ($('#clockDate').value || '').trim();
+  const tm = /^(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?\s*([ap]\.?m\.?)?$/i.exec(t);
+  if (!tm) return { error: 'Type the time as hours:minutes, e.g. 19:44 or 19:44:30.' };
+  let h = +tm[1];
+  const pm = tm[4] && /^p/i.test(tm[4]);
+  if (tm[4]) h = (h % 12) + (pm ? 12 : 0);
+  const parts = d.split(/[^0-9]+/).filter(Boolean).map(Number);
+  if (parts.length !== 3) return { error: monthFirst() ? 'Type the date as month/day/year, e.g. 11/30/2026.' : 'Type the date as day.month.year, e.g. 30.11.2026.' };
+  let Y, M, D;
+  if (parts[0] > 999) [Y, M, D] = parts;                 // 2026-11-30 always works too
+  else if (monthFirst()) [M, D, Y] = parts;
+  else [D, M, Y] = parts;
+  if (Y < 100) Y += 2000;
+  const date = new Date(Y, M - 1, D, h, +tm[2], +(tm[3] || 0));
+  if (h > 23 || +tm[2] > 59 || date.getMonth() !== M - 1 || date.getDate() !== D) return { error: "That date or time doesn't exist." };
+  return { date };
 }
 
 function stopClockSync() {
@@ -786,10 +820,21 @@ function setupClockTab() {
   // default to now — both fields in LOCAL time. toISOString() gives a UTC date that
   // disagrees with the local time field by a day in the evening in the Americas, which
   // then pushed the wrong calendar day to the keyboard.
-  const now = new Date();
-  const pad2 = (n) => String(n).padStart(2, '0');
-  $('#clockTime').value = now.toTimeString().slice(0, 8);
-  $('#clockDate').value = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+  const dateOrder = $('#dateOrder');
+  if (dateOrder) {
+    try {
+      dateOrder.value = /^America\//.test(Intl.DateTimeFormat().resolvedOptions().timeZone) ? 'mdy' : 'dmy';
+    } catch { /* keep day first */ }
+    persist(dateOrder, 'dateOrder');
+  }
+  const fillManual = () => {
+    const now = new Date();
+    $('#clockTime').value = `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+    $('#clockDate').value = fmtDate(now);
+    $('#clockDate').placeholder = monthFirst() ? '11/30/2026' : '30.11.2026';
+  };
+  fillManual();
+  dateOrder?.addEventListener('change', () => { fillManual(); renderLive(); });
 
   // Live-time hero — the thing Send pushes, ticking every second. Mirrors the 12/24h toggle so
   // flipping it visibly changes the readout (that's the format that gets sent to the board).
@@ -802,7 +847,7 @@ function setupClockTab() {
     const mm = pad2(d.getMinutes());
     const h = is12.checked ? (d.getHours() % 12 || 12) : pad2(d.getHours());
     liveEl.textContent = `${h}:${mm}`;
-    liveDateEl.textContent = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    liveDateEl.textContent = d.toLocaleDateString(monthFirst() ? 'en-US' : 'en-GB', { weekday: 'short', month: 'short', day: 'numeric' });
   }
   renderLive();
   is12.addEventListener('change', renderLive); // reflect the toggle immediately, not on the next tick
@@ -810,7 +855,12 @@ function setupClockTab() {
   if (!clockLiveTimer) clockLiveTimer = setInterval(renderLive, 1000);
 
   async function sendOnce(useNow = false) {
-    const date = useNow ? new Date() : readClockDate();
+    let date = new Date();
+    if (!useNow) {
+      const r = readClockDate();
+      if (r.error) { setStatus(statusEl, r.error, 'err'); return false; }
+      date = r.date;
+    }
     const packets = proto.clockFromDate(date, is12.checked);
     setStatus(statusEl, 'Sending clock…');
     const ok = await guardedSend('Clock set', statusEl, packets, { gap: 1 });
@@ -818,7 +868,7 @@ function setupClockTab() {
     // Show it: the clock lives on the Homepage view. Switch so it's visible.
     if (!await guardedSend('View → Clock', statusEl, proto.buildView(proto.VIEW.HOMEPAGE), { gap: 1 })) return false;
     setNowShowing('clock');
-    setStatus(statusEl, 'Clock set to ' + date.toLocaleTimeString(), 'ok');
+    setStatus(statusEl, `Clock set to ${fmtTime(date, false)}, ${fmtDate(date)}.`, 'ok');
     return true;
   }
 
@@ -2355,7 +2405,7 @@ function createSlotCard(area, slot) {
   } else {
     body.appendChild(el('div', 'slot-card-name', slot.name || AREA_LABEL[area]));
     const when = el('div', 'slot-card-when', `Last pushed from Studio · ${relTime(slot.pushedAt)}`);
-    when.title = new Date(slot.pushedAt).toLocaleString();
+    when.title = fmtDateTime(new Date(slot.pushedAt));
     body.appendChild(when);
     if (slot.sourceDropped) body.appendChild(el('div', 'slot-card-when', 'source not cached (low storage) — use Replace'));
 
@@ -2477,7 +2527,7 @@ function createRecentCard(rec) {
 
   card.appendChild(el('div', 'recent-name', rec.name));
   const meta = el('div', 'recent-meta', `${AREA_LABEL_SHORT[rec.area] || rec.area} · ${relTime(rec.pushedAt)}`);
-  meta.title = `Last pushed from Studio · ${new Date(rec.pushedAt).toLocaleString()}`;
+  meta.title = `Last pushed from Studio · ${fmtDateTime(new Date(rec.pushedAt))}`;
   card.appendChild(meta);
 
   const actions = el('div', 'recent-actions');

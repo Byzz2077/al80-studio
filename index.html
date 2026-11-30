@@ -85,6 +85,12 @@
           <div class="stack">
             <button id="clockSendOnce" type="button" class="btn primary device-action" disabled>Send current time</button>
             <label class="check"><input id="clock12hr" type="checkbox" /> 12-hour clock</label>
+            <label class="inline date-order">Dates in Studio
+              <select id="dateOrder">
+                <option value="dmy">Day first: 30.11.2026</option>
+                <option value="mdy">Month first: 11/30/2026</option>
+              </select>
+            </label>
             <label class="check"><input id="clockSync" type="checkbox" class="device-action" disabled /> Keep in sync <span class="hint">sends the time every minute, so drift never builds up</span></label>
             <p id="clockStatus" class="statusline" role="status"></p>
           </div>
@@ -92,8 +98,8 @@
           <details class="disclosure clock-manual">
             <summary>Set a different time</summary>
             <div class="row">
-              <label>Time <input id="clockTime" type="time" step="1" /></label>
-              <label>Date <input id="clockDate" type="date" /></label>
+              <label>Time <input id="clockTime" type="text" inputmode="numeric" autocomplete="off" placeholder="19:44:00" size="9" /></label>
+              <label>Date <input id="clockDate" type="text" inputmode="numeric" autocomplete="off" placeholder="30.11.2026" size="11" /></label>
               <button id="clockSendManual" type="button" class="btn device-action" disabled>Send this time</button>
             </div>
           </details>
